@@ -4,7 +4,7 @@ rootProject.name = "DataPulse"
 include(":app")
 
 
-gradle.beforeProject {
-    println("::notice::DIAG project=" + name + " gradle=" + gradle.gradleVersion)
-    System.getenv("GITHUB_STEP_SUMMARY")?.let { java.io.File(it).appendText("DIAG project=" + name + "\n") }
-}
+
+gradle.afterProject { println("::notice::DIAG afterProject " + name) }
+gradle.projectsEvaluated { println("::notice::DIAG projectsEvaluated") }
+gradle.taskGraph.whenReady { println("::notice::DIAG taskGraph " + allTasks.map { it.path }.joinToString(",")) }
