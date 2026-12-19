@@ -4,11 +4,11 @@ plugins {
 }
 android {
     namespace = "com.datapulse.app"
-    compileSdk { version = release(37) { minorApiLevel = 1 } }
+    compileSdk = 36
     defaultConfig {
         applicationId = "com.datapulse.app"
         minSdk = 26
-        targetSdk = 37
+        targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
     }

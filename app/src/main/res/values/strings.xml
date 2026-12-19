@@ -5,5 +5,5 @@
     <string name="wifi">Wi-Fi</string>
     <string name="mobile_data">Mobile data</string>
     <string name="dark_mode">Dark mode</string>
-    <string name="phase0_note">Foundation ready — router and usage come next.</string>
+    <string name="phase0_note">Foundation ready - router and usage come next.</string>
 </resources>
