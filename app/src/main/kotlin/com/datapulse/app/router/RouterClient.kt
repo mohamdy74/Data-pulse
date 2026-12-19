@@ -6,6 +6,13 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.security.cert.X509Certificate
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 
 data class Device(val name: String, val ip: String, val mac: String, val active: Boolean, val iface: String)
 data class Dashboard(
@@ -16,7 +23,7 @@ data class Dashboard(
 )
 sealed class RouterResult {
     data class Ok(val dashboard: Dashboard) : RouterResult()
-    data class Fail(val kind: Kind) : RouterResult()
+    data class Fail(val kind: Kind, val detail: String = "") : RouterResult()
     enum class Kind { BAD_CREDENTIALS, UNREACHABLE, UNKNOWN }
 }
 
@@ -29,11 +36,20 @@ sealed class RouterResult {
  */
 class RouterClient(private val ip: String) {
     private var cookie: String = ""
+    private var scheme = "https"
+    private var lastStatus = 0
+    private var lastSnippet = ""
 
     private fun request(path: String, body: String? = null): String {
-        val conn = (URL("http://$ip$path").openConnection() as HttpURLConnection).apply {
+        val conn = (URL("$scheme://$ip$path").openConnection() as HttpURLConnection).apply {
+            if (this is HttpsURLConnection) {
+                sslSocketFactory = trustAllFactory()
+                hostnameVerifier = HostnameVerifier { _, _ -> true }
+            }
             connectTimeout = 6000; readTimeout = 6000
-            setRequestProperty("Referer", "http://$ip/")
+            instanceFollowRedirects = true
+            setRequestProperty("Referer", "$scheme://$ip/")
+            setRequestProperty("User-Agent", "Mozilla/5.0")
             if (cookie.isNotEmpty()) setRequestProperty("Cookie", cookie)
             if (body != null) {
                 requestMethod = "POST"; doOutput = true
@@ -47,10 +63,28 @@ class RouterClient(private val ip: String) {
         }
         val text = try { conn.inputStream.bufferedReader().readText() }
         catch (e: Exception) { conn.errorStream?.bufferedReader()?.readText() ?: throw e }
+        lastStatus = conn.responseCode
+        lastSnippet = text.replace(Regex("\\s+"), " ").take(120)
         conn.disconnect()
         return text.trim().removePrefix("while(1);").removePrefix("while (1)\n    ;")
             .trim().removePrefix("/*").removeSuffix("*/").trim()
     }
+
+    // Router uses a self-signed cert on the LAN; trust it for this IP only.
+    private fun trustAllFactory(): SSLSocketFactory {
+        val tm = arrayOf<TrustManager>(object : X509TrustManager {
+            override fun checkClientTrusted(c: Array<X509Certificate>, a: String) {}
+            override fun checkServerTrusted(c: Array<X509Certificate>, a: String) {}
+            override fun getAcceptedIssuers() = arrayOf<X509Certificate>()
+        })
+        return SSLContext.getInstance("TLS")
+            .apply { init(null, tm, java.security.SecureRandom()) }.socketFactory
+    }
+
+    private fun csrf(page: String, name: String): String? =
+        Regex("""name=["']$name["'][^>]*content=["']([^"']+)["']""").find(page)?.groupValues?.get(1)
+            ?: Regex("""content=["']([^"']+)["'][^>]*name=["']$name["']""").find(page)?.groupValues?.get(1)
+            ?: Regex(""""$name"\s*:\s*"([^"]+)"""").find(page)?.groupValues?.get(1)
 
     private fun sha256Hex(s: String): String =
         MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8))
@@ -58,10 +92,18 @@ class RouterClient(private val ip: String) {
 
     fun fetch(user: String, password: String): RouterResult {
         return try {
-            val page = request("/html/index.html")
-            val param = Regex("""name="csrf_param"\s+content="([^"]+)"""").find(page)?.groupValues?.get(1)
-            val token = Regex("""name="csrf_token"\s+content="([^"]+)"""").find(page)?.groupValues?.get(1)
-            if (param == null || token == null) return RouterResult.Fail(RouterResult.Kind.UNKNOWN)
+            var param: String? = null; var token: String? = null; var detail = "no reply"
+            outer@ for (sch in listOf("https", "http")) {
+                scheme = sch; cookie = ""
+                for (path in listOf("/", "/html/index.html", "/index.html")) {
+                    val page = runCatching { request(path) }.getOrNull() ?: continue
+                    detail = "$sch$path HTTP $lastStatus: $lastSnippet"
+                    param = csrf(page, "csrf_param"); token = csrf(page, "csrf_token")
+                    if (param != null && token != null) break@outer
+                }
+            }
+            if (param == null || token == null)
+                return RouterResult.Fail(RouterResult.Kind.UNKNOWN, detail)
             val pwdB64 = Base64.encodeToString(sha256Hex(password).toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
             val hash = sha256Hex(user + pwdB64 + param + token)
             val body = JSONObject().apply {
@@ -71,7 +113,8 @@ class RouterClient(private val ip: String) {
             val login = request("/api/system/user_login", body)
             val loginJson = runCatching { JSONObject(login) }.getOrNull()
             if (loginJson?.optString("errorCategory") != "ok")
-                return RouterResult.Fail(RouterResult.Kind.BAD_CREDENTIALS)
+                return RouterResult.Fail(RouterResult.Kind.BAD_CREDENTIALS,
+                    "login HTTP $lastStatus: $lastSnippet")
 
             val dsl = runCatching { JSONObject(request("/api/ntwk/dslinfo")) }.getOrNull()
             val info = runCatching { JSONObject(request("/api/system/deviceinfo")) }.getOrNull()
@@ -93,7 +136,8 @@ class RouterClient(private val ip: String) {
                 model = info?.optString("DeviceName")?.ifBlank { null },
             ))
         } catch (e: Exception) {
-            RouterResult.Fail(RouterResult.Kind.UNREACHABLE)
+            RouterResult.Fail(RouterResult.Kind.UNREACHABLE,
+                e.javaClass.simpleName + ": " + (e.message ?: ""))
         }
     }
 

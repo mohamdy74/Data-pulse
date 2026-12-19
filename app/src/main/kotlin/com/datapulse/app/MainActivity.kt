@@ -54,7 +54,7 @@ fun DataPulseApp() {
     val store = remember { SecureStore(context) }
     var dashboard by remember { mutableStateOf<Dashboard?>(null) }
     var loading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<RouterResult.Kind?>(null) }
+    var error by remember { mutableStateOf<RouterResult.Fail?>(null) }
     val scope = rememberCoroutineScope()
 
     fun connect(ip: String, user: String, pass: String, save: Boolean) {
@@ -64,7 +64,7 @@ fun DataPulseApp() {
             loading = false
             when (result) {
                 is RouterResult.Ok -> { dashboard = result.dashboard; if (save) store.save(ip, user, pass) }
-                is RouterResult.Fail -> error = result.kind
+                is RouterResult.Fail -> error = result
             }
         }
     }
@@ -102,7 +102,7 @@ fun DataPulseApp() {
 }
 
 @Composable
-private fun LoginCard(store: SecureStore, loading: Boolean, error: RouterResult.Kind?,
+private fun LoginCard(store: SecureStore, loading: Boolean, error: RouterResult.Fail?,
                       onConnect: (String, String, String) -> Unit) {
     var ip by remember { mutableStateOf(store.ip()) }
     var user by remember { mutableStateOf(store.user()) }
@@ -119,12 +119,16 @@ private fun LoginCard(store: SecureStore, loading: Boolean, error: RouterResult.
                 singleLine = true, visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 modifier = Modifier.fillMaxWidth())
-            if (error != null) Text(
-                stringResource(when (error) {
-                    RouterResult.Kind.BAD_CREDENTIALS -> R.string.bad_credentials
-                    RouterResult.Kind.UNREACHABLE -> R.string.unreachable
-                    RouterResult.Kind.UNKNOWN -> R.string.unknown_error
-                }), color = MaterialTheme.colorScheme.error)
+            if (error != null) {
+                Text(
+                    stringResource(when (error.kind) {
+                        RouterResult.Kind.BAD_CREDENTIALS -> R.string.bad_credentials
+                        RouterResult.Kind.UNREACHABLE -> R.string.unreachable
+                        RouterResult.Kind.UNKNOWN -> R.string.unknown_error
+                    }), color = MaterialTheme.colorScheme.error)
+                if (error.detail.isNotBlank()) Text(error.detail,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), fontSize = 12.sp)
+            }
             Button(onClick = { onConnect(ip.trim(), user.trim(), pass) },
                 enabled = !loading && pass.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(if (loading) R.string.connecting else R.string.connect))
