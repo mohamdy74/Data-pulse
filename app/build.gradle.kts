@@ -9,26 +9,10 @@ android {
         applicationId = "com.datapulse.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.2.4"
-    }
-    // Stable debug signing: every CI build signs with the same committed debug
-    // keystore (base64 text, decoded at configuration time) so new APKs
-    // install over old ones. Debug only — never use for release.
-    signingConfigs {
-        getByName("debug") {
-            val encoded = project.file("debug.keystore.b64").readText()
-                .filter { !it.isWhitespace() }
-            val decoded = project.file("debug.keystore")
-            decoded.writeBytes(java.util.Base64.getMimeDecoder().decode(encoded))
-            storeFile = decoded
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
+        versionCode = 8
+        versionName = "0.2.5"
     }
     buildTypes {
-        debug { signingConfig = signingConfigs.getByName("debug") }
         release { isMinifyEnabled = false }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
