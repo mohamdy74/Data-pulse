@@ -4,7 +4,8 @@ plugins {
 }
 android {
     namespace = "com.datapulse.app"
-    compileSdk = 36
+    compileSdk = 37
+    compileSdkMinor = 1
     defaultConfig {
         applicationId = "com.datapulse.app"
         minSdk = 26
