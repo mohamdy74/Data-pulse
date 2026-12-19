@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DataPulse</string>
+    <string name="tagline">نت البيت تحت سيطرتك</string>
+    <string name="wifi">واي فاي</string>
+    <string name="mobile_data">بيانات الموبايل</string>
+    <string name="dark_mode">الوضع الليلي</string>
+    <string name="phase0_note">الأساس جاهز — الراوتر والاستهلاك في الخطوة الجاية.</string>
+</resources>
