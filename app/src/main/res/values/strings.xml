@@ -29,4 +29,9 @@
     <string name="uptime">Router up %1$s</string>
     <string name="no_devices">No devices reported yet.</string>
     <string name="wifi_unknown">Wi-Fi details not reported by this firmware yet.</string>
+    <string name="rename_device">Rename device</string>
+    <string name="device_name">Device name</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="clear_name">Use router name</string>
 </resources>

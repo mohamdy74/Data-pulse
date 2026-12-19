@@ -29,4 +29,9 @@
     <string name="uptime">الراوتر شغال من %1$s</string>
     <string name="no_devices">لسه مفيش أجهزة مبلغ عنها.</string>
     <string name="wifi_unknown">تفاصيل الواي فاي لسه مش مبلغ عنها من الفيرموير ده.</string>
+    <string name="rename_device">تسمية الجهاز</string>
+    <string name="device_name">اسم الجهاز</string>
+    <string name="save">حفظ</string>
+    <string name="cancel">إلغاء</string>
+    <string name="clear_name">استخدم اسم الراوتر</string>
 </resources>

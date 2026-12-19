@@ -46,7 +46,7 @@ class RouterClient(private val ip: String) {
                 sslSocketFactory = trustAllFactory()
                 hostnameVerifier = HostnameVerifier { _, _ -> true }
             }
-            connectTimeout = 6000; readTimeout = 6000
+            connectTimeout = 4000; readTimeout = 4000
             instanceFollowRedirects = true
             setRequestProperty("Referer", "$scheme://$ip/")
             setRequestProperty("User-Agent", "Mozilla/5.0")
@@ -70,15 +70,18 @@ class RouterClient(private val ip: String) {
             .trim().removePrefix("/*").removeSuffix("*/").trim()
     }
 
-    // Router uses a self-signed cert on the LAN; trust it for this IP only.
-    private fun trustAllFactory(): SSLSocketFactory {
-        val tm = arrayOf<TrustManager>(object : X509TrustManager {
-            override fun checkClientTrusted(c: Array<X509Certificate>, a: String) {}
-            override fun checkServerTrusted(c: Array<X509Certificate>, a: String) {}
-            override fun getAcceptedIssuers() = arrayOf<X509Certificate>()
-        })
-        return SSLContext.getInstance("TLS")
-            .apply { init(null, tm, java.security.SecureRandom()) }.socketFactory
+    private fun trustAllFactory(): SSLSocketFactory = cachedFactory
+    private companion object {
+        // Built once: SecureRandom/SSLContext init per request froze the UI feel.
+        val cachedFactory: SSLSocketFactory by lazy {
+            val tm = arrayOf<TrustManager>(object : X509TrustManager {
+                override fun checkClientTrusted(c: Array<X509Certificate>, a: String) {}
+                override fun checkServerTrusted(c: Array<X509Certificate>, a: String) {}
+                override fun getAcceptedIssuers() = arrayOf<X509Certificate>()
+            })
+            SSLContext.getInstance("TLS")
+                .apply { init(null, tm, java.security.SecureRandom()) }.socketFactory
+        }
     }
 
     private fun csrf(page: String, name: String): String? =
@@ -116,10 +119,15 @@ class RouterClient(private val ip: String) {
                 return RouterResult.Fail(RouterResult.Kind.BAD_CREDENTIALS,
                     "login HTTP $lastStatus: $lastSnippet")
 
-            val dsl = runCatching { JSONObject(request("/api/ntwk/dslinfo")) }.getOrNull()
-            val info = runCatching { JSONObject(request("/api/system/deviceinfo")) }.getOrNull()
-            val devices = parseDevices(runCatching { request("/api/system/HostInfo") }.getOrNull())
-            val wifi = fetchWifi()
+            // Parallel reads: sequential round-trips made login feel hung.
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+            val fDsl = pool.submit<JSONObject?> { runCatching { JSONObject(request("/api/ntwk/dslinfo")) }.getOrNull() }
+            val fInfo = pool.submit<JSONObject?> { runCatching { JSONObject(request("/api/system/deviceinfo")) }.getOrNull() }
+            val fDev = pool.submit<List<Device>> { parseDevices(runCatching { request("/api/system/HostInfo") }.getOrNull()) }
+            val fWifi = pool.submit<Triple<String?, String?, String?>?> { fetchWifi() }
+            val dsl = fDsl.get(); val info = fInfo.get()
+            val devices = fDev.get(); val wifi = fWifi.get()
+            pool.shutdown()
             fun rate(o: JSONObject?, k: String) = o?.optDouble(k, Double.NaN)
                 ?.takeIf { !it.isNaN() && it > 0 }?.div(1024.0)
             RouterResult.Ok(Dashboard(

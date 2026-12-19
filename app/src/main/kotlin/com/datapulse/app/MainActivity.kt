@@ -4,14 +4,17 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Wifi
@@ -19,15 +22,19 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.datapulse.app.router.Dashboard
+import com.datapulse.app.router.Device
+import com.datapulse.app.router.DeviceNames
 import com.datapulse.app.router.RouterClient
 import com.datapulse.app.router.RouterResult
 import com.datapulse.app.router.SecureStore
@@ -57,20 +64,34 @@ fun DataPulseApp() {
     var error by remember { mutableStateOf<RouterResult.Fail?>(null) }
     val scope = rememberCoroutineScope()
 
+    val deviceNames = remember { DeviceNames(context) }
+    var customNames by remember { mutableStateOf(deviceNames.all()) }
     fun connect(ip: String, user: String, pass: String, save: Boolean) {
+        if (loading) return
         loading = true; error = null
         scope.launch {
-            val result = withContext(Dispatchers.IO) { RouterClient(ip).fetch(user, pass) }
+            // Network + Keystore encryption off the main thread: no hang on tap.
+            val result = withContext(Dispatchers.IO) {
+                val r = RouterClient(ip).fetch(user, pass)
+                if (r is RouterResult.Ok && save) store.save(ip, user, pass)
+                r
+            }
             loading = false
             when (result) {
-                is RouterResult.Ok -> { dashboard = result.dashboard; if (save) store.save(ip, user, pass) }
+                is RouterResult.Ok -> dashboard = result.dashboard
                 is RouterResult.Fail -> error = result
             }
         }
     }
-    LaunchedEffect(Unit) {
-        store.password()?.let { connect(store.ip(), store.user(), it, save = false) }
+    fun connectSaved() {
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                store.password()?.let { Triple(store.ip(), store.user(), it) }
+            }
+            saved?.let { connect(it.first, it.second, it.third, save = false) }
+        }
     }
+    LaunchedEffect(Unit) { connectSaved() }
 
     DataPulseTheme(darkTheme = dark) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -78,9 +99,9 @@ fun DataPulseApp() {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     Text(stringResource(R.string.app_name), fontSize = 30.sp, fontWeight = FontWeight.Bold)
                     Row {
-                        if (dashboard != null) IconButton(onClick = {
-                            store.password()?.let { connect(store.ip(), store.user(), it, false) }
-                        }) { Icon(Icons.Filled.Refresh, stringResource(R.string.refresh)) }
+                        if (dashboard != null) IconButton(onClick = { connectSaved() }, enabled = !loading) {
+                            Icon(Icons.Filled.Refresh, stringResource(R.string.refresh))
+                        }
                         IconButton(onClick = { darkTheme = !dark }) {
                             Icon(if (dark) Icons.Filled.LightMode else Icons.Filled.DarkMode,
                                 stringResource(R.string.dark_mode))
@@ -94,7 +115,11 @@ fun DataPulseApp() {
                 if (d == null) {
                     LoginCard(store, loading, error) { ip, u, p -> connect(ip, u, p, save = true) }
                 } else {
-                    DashboardView(d) { store.clear(); dashboard = null }
+                    DashboardView(d, customNames,
+                        onRename = { mac, name ->
+                            deviceNames.set(mac, name); customNames = deviceNames.all()
+                        },
+                        onLogout = { scope.launch(Dispatchers.IO) { store.clear() }; dashboard = null })
                 }
             }
         }
@@ -112,9 +137,9 @@ private fun LoginCard(store: SecureStore, loading: Boolean, error: RouterResult.
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(stringResource(R.string.router_login), fontSize = 20.sp, fontWeight = FontWeight.Bold)
             OutlinedTextField(ip, { ip = it }, label = { Text(stringResource(R.string.router_ip)) },
-                singleLine = true, modifier = Modifier.fillMaxWidth())
+                singleLine = true, enabled = !loading, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(user, { user = it }, label = { Text(stringResource(R.string.username)) },
-                singleLine = true, modifier = Modifier.fillMaxWidth())
+                singleLine = true, enabled = !loading, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(pass, { pass = it }, label = { Text(stringResource(R.string.password)) },
                 singleLine = true, visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -131,6 +156,11 @@ private fun LoginCard(store: SecureStore, loading: Boolean, error: RouterResult.
             }
             Button(onClick = { onConnect(ip.trim(), user.trim(), pass) },
                 enabled = !loading && pass.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                if (loading) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary)
+                    Spacer(Modifier.width(10.dp))
+                }
                 Text(stringResource(if (loading) R.string.connecting else R.string.connect))
             }
             Text(stringResource(R.string.login_hint),
@@ -140,7 +170,9 @@ private fun LoginCard(store: SecureStore, loading: Boolean, error: RouterResult.
 }
 
 @Composable
-private fun DashboardView(d: Dashboard, onLogout: () -> Unit) {
+private fun DashboardView(d: Dashboard, customNames: Map<String, String>,
+                          onRename: (String, String) -> Unit, onLogout: () -> Unit) {
+    var renaming by remember { mutableStateOf<Device?>(null) }
     val online = d.devices.count { it.active }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
@@ -181,19 +213,9 @@ private fun DashboardView(d: Dashboard, onLogout: () -> Unit) {
                 fontWeight = FontWeight.Bold, fontSize = 18.sp)
         }
         if (d.devices.isEmpty()) item { Text(stringResource(R.string.no_devices)) }
-        items(d.devices) { dev ->
-            Card(shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                        Text(dev.name, fontWeight = FontWeight.SemiBold)
-                        Text(stringResource(if (dev.active) R.string.online else R.string.offline),
-                            color = if (dev.active) DataGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                    }
-                    Text(listOf(dev.ip, dev.mac, dev.iface).filter { it.isNotBlank() }.joinToString(" · "),
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), fontSize = 13.sp)
-                }
-            }
+        items(d.devices, key = { it.mac.ifBlank { it.ip + it.name } },
+              contentType = { "device" }) { dev ->
+            DeviceCard(dev, customNames[dev.mac.uppercase()]) { renaming = dev }
         }
         item {
             OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth()) {
@@ -201,6 +223,11 @@ private fun DashboardView(d: Dashboard, onLogout: () -> Unit) {
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+    renaming?.let { dev ->
+        RenameDialog(dev, customNames[dev.mac.uppercase()] ?: "",
+            onDismiss = { renaming = null },
+            onSave = { name -> onRename(dev.mac, name); renaming = null })
     }
 }
 
@@ -217,4 +244,65 @@ private fun SpeedBox(modifier: Modifier, label: String, mbps: Double?, accent: C
 private fun formatUptime(sec: Long): String {
     val d = sec / 86400; val h = (sec % 86400) / 3600; val m = (sec % 3600) / 60
     return when { d > 0 -> "${d}d ${h}h"; h > 0 -> "${h}h ${m}m"; else -> "${m}m" }
+}
+
+
+@Composable
+private fun DeviceCard(dev: Device, customName: String?, onRename: () -> Unit) {
+    val accent = if (dev.active) DataGreen
+        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+    Card(shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Row(Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(11.dp).clip(CircleShape).background(accent))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(customName ?: dev.name, fontWeight = FontWeight.SemiBold,
+                    color = if (dev.active) MaterialTheme.colorScheme.onSurface else accent,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(listOfNotNull(customName?.let { dev.name }, dev.ip, dev.mac, dev.iface)
+                        .filter { it.isNotBlank() }.joinToString(" · "),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), fontSize = 13.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Surface(shape = RoundedCornerShape(50), color = accent.copy(alpha = 0.15f)) {
+                Text(stringResource(if (dev.active) R.string.online else R.string.offline),
+                    color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, softWrap = false,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+            }
+            IconButton(onClick = onRename, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.Edit, stringResource(R.string.rename_device),
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun RenameDialog(dev: Device, current: String, onDismiss: () -> Unit,
+                         onSave: (String) -> Unit) {
+    var name by remember(dev.mac) { mutableStateOf(current) }
+    AlertDialog(onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.rename_device)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(dev.name, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                OutlinedTextField(name, { name = it },
+                    label = { Text(stringResource(R.string.device_name)) },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(name.trim()) }) { Text(stringResource(R.string.save)) }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { onSave("") }) { Text(stringResource(R.string.clear_name)) }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+            }
+        })
 }
