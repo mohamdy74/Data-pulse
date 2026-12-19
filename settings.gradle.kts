@@ -3,6 +3,7 @@ dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_P
 rootProject.name = "DataPulse"
 include(":app")
 
+println("::notice::DIAG gradle=" + gradle.gradleVersion + " java=" + System.getProperty("java.version"))
 gradle.buildFinished {
     result.failure?.let { f ->
         var c: Throwable? = f
