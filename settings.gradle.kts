@@ -5,6 +5,7 @@ include(":app")
 
 
 
-gradle.afterProject { println("::notice::DIAG afterProject " + name) }
-gradle.projectsEvaluated { println("::notice::DIAG projectsEvaluated") }
-gradle.taskGraph.whenReady { println("::notice::DIAG taskGraph " + allTasks.map { it.path }.joinToString(",")) }
+
+gradle.taskGraph.whenReady {
+    allTasks.forEach { task -> task.doFirst { println("::notice::TASK " + task.path) } }
+}
