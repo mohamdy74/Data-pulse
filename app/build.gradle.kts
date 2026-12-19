@@ -9,8 +9,8 @@ android {
         applicationId = "com.datapulse.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.2.2"
+        versionCode = 6
+        versionName = "0.2.3"
     }
     // Stable debug signing: every CI build signs with the same committed debug
     // keystore (base64 text, decoded at configuration time) so new APKs
