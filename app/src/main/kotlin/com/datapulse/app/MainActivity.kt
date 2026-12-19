@@ -4,7 +4,9 @@ import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -17,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Wifi
@@ -38,6 +41,7 @@ import com.datapulse.app.router.Dashboard
 import com.datapulse.app.router.Device
 import com.datapulse.app.router.DeviceNames
 import com.datapulse.app.router.HomeUsageStore
+import com.datapulse.app.router.NewDeviceAlert
 import com.datapulse.app.router.PhoneUsage
 import com.datapulse.app.router.UsagePair
 import com.datapulse.app.router.RouterClient
@@ -76,6 +80,18 @@ fun DataPulseApp() {
     var phoneUsage by remember { mutableStateOf<Pair<UsagePair, UsagePair>?>(null) }
     var client by remember { mutableStateOf<RouterClient?>(null) }
     var clientIp by remember { mutableStateOf("") }
+    var liveDown by remember { mutableStateOf<Double?>(null) }
+    var liveUp by remember { mutableStateOf<Double?>(null) }
+    var lastCounter by remember { mutableStateOf<Triple<Long, Long, Long>?>(null) }
+    val newDeviceAlert = remember { NewDeviceAlert(context) }
+    var newDevices by remember { mutableStateOf<List<Device>>(emptyList()) }
+    var showAbout by remember { mutableStateOf(false) }
+    val notifPerm = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
     var customNames by remember { mutableStateOf(deviceNames.all()) }
     fun connect(ip: String, user: String, pass: String, save: Boolean) {
         if (loading) return
@@ -89,6 +105,20 @@ fun DataPulseApp() {
                     if (save) store.save(ip, user, pass)
                     homeUsage = homeUsageStore.record(r.dashboard.wanCounterBytes)
                     phoneUsage = PhoneUsage.read(context)
+                    val rx = r.dashboard.wanRxBytes; val tx = r.dashboard.wanTxBytes
+                    if (rx != null && tx != null) {
+                        val now = System.currentTimeMillis()
+                        lastCounter?.let { (prx, ptx, pt) ->
+                            val sec = (now - pt) / 1000.0
+                            if (sec > 0.5) {
+                                liveDown = ((rx - prx).coerceAtLeast(0) * 8.0 / sec) / 1e6
+                                liveUp = ((tx - ptx).coerceAtLeast(0) * 8.0 / sec) / 1e6
+                            }
+                        }
+                        lastCounter = Triple(rx, tx, now)
+                    }
+                    val fresh = newDeviceAlert.check(r.dashboard.devices)
+                    if (fresh.isNotEmpty()) newDevices = fresh
                 }
                 r
             }
@@ -121,6 +151,9 @@ fun DataPulseApp() {
                         if (dashboard != null) IconButton(onClick = { connectSaved() }, enabled = !loading) {
                             Icon(Icons.Filled.Refresh, stringResource(R.string.refresh))
                         }
+                        IconButton(onClick = { showAbout = true }) {
+                            Icon(Icons.Filled.Info, stringResource(R.string.about))
+                        }
                         IconButton(onClick = { darkTheme = !dark }) {
                             Icon(if (dark) Icons.Filled.LightMode else Icons.Filled.DarkMode,
                                 stringResource(R.string.dark_mode))
@@ -134,7 +167,8 @@ fun DataPulseApp() {
                 if (d == null) {
                     LoginCard(store, loading, error) { ip, u, p -> connect(ip, u, p, save = true) }
                 } else {
-                    DashboardView(d, customNames, homeUsage, phoneUsage,
+                    DashboardView(d, customNames, homeUsage, phoneUsage, liveDown, liveUp, newDevices,
+                        onDismissNew = { newDevices = emptyList() },
                         onGrantUsage = {
                             context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
                         },
@@ -145,7 +179,26 @@ fun DataPulseApp() {
                 }
             }
         }
+        if (showAbout) AboutDialog { showAbout = false }
     }
+}
+
+@Composable
+private fun AboutDialog(onDismiss: () -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.about)) },
+        text = {
+            Column(Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                listOf(R.string.guide_usage, R.string.guide_devices,
+                    R.string.guide_live, R.string.guide_privacy).forEach { id ->
+                    Text(stringResource(id), lineHeight = 22.sp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.dismiss)) }
+        })
 }
 
 @Composable
@@ -194,11 +247,41 @@ private fun LoginCard(store: SecureStore, loading: Boolean, error: RouterResult.
 @Composable
 private fun DashboardView(d: Dashboard, customNames: Map<String, String>,
                           homeUsage: UsagePair?, phoneUsage: Pair<UsagePair, UsagePair>?,
-                          onGrantUsage: () -> Unit,
+                          liveDown: Double?, liveUp: Double?, newDevices: List<Device>,
+                          onDismissNew: () -> Unit, onGrantUsage: () -> Unit,
                           onRename: (String, String) -> Unit, onLogout: () -> Unit) {
     var renaming by remember { mutableStateOf<Device?>(null) }
     val online = d.devices.count { it.active }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (newDevices.isNotEmpty()) item(key = "newdev", contentType = "banner") {
+            Card(shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = DataGreen.copy(alpha = 0.15f))) {
+                Row(Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.new_device), fontWeight = FontWeight.Bold,
+                            color = DataGreen)
+                        Text(newDevices.joinToString(", ") { it.name },
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    TextButton(onClick = onDismissNew) { Text(stringResource(R.string.dismiss)) }
+                }
+            }
+        }
+        item(key = "live", contentType = "live") {
+            Card(shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(stringResource(R.string.live_speed), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        SpeedBox(Modifier.weight(1f), stringResource(R.string.download), liveDown, WifiBlue)
+                        SpeedBox(Modifier.weight(1f), stringResource(R.string.upload), liveUp, DataGreen)
+                    }
+                }
+            }
+        }
         item {
             Card(shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {

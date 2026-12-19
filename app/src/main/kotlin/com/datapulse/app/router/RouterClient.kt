@@ -19,7 +19,7 @@ data class Dashboard(
     val dslStatus: String?, val downMbps: Double?, val upMbps: Double?,
     val downMaxMbps: Double?, val upMaxMbps: Double?, val snrDown: String?, val snrUp: String?,
     val devices: List<Device>, val ssid: String?, val channel: String?, val wifiMode: String?,
-    val uptimeSec: Long?, val model: String?, val wanCounterBytes: Long? = null,
+    val uptimeSec: Long?, val model: String?, val wanCounterBytes: Long? = null, val wanRxBytes: Long? = null, val wanTxBytes: Long? = null,
 )
 sealed class RouterResult {
     data class Ok(val dashboard: Dashboard) : RouterResult()
@@ -141,7 +141,7 @@ class RouterClient(private val ip: String) {
         val fInfo = pool.submit<JSONObject?> { runCatching { JSONObject(request("/api/system/deviceinfo")) }.getOrNull() }
         val fDev = pool.submit<List<Device>> { parseDevices(runCatching { request("/api/system/HostInfo") }.getOrNull()) }
         val fWifi = pool.submit<Triple<String?, String?, String?>?> { fetchWifi() }
-        val fCounter = pool.submit<Long?> { fetchCounter() }
+        val fCounter = pool.submit<Pair<Long, Long>?> { fetchCounter() }
         val dsl = fDsl.get(); val info = fInfo.get()
         val devices = fDev.get(); val wifi = fWifi.get(); val counter = fCounter.get()
         pool.shutdown()
@@ -158,7 +158,9 @@ class RouterClient(private val ip: String) {
             devices = devices,
             ssid = wifi?.first, channel = wifi?.second, wifiMode = wifi?.third,
             uptimeSec = info?.optLong("UpTime", -1)?.takeIf { it >= 0 },
-            model = info?.optString("DeviceName")?.ifBlank { null }, wanCounterBytes = counter,
+            model = info?.optString("DeviceName")?.ifBlank { null },
+            wanCounterBytes = counter?.let { it.first + it.second },
+            wanRxBytes = counter?.first, wanTxBytes = counter?.second,
         )
     }
 
@@ -176,7 +178,7 @@ class RouterClient(private val ip: String) {
     }
 
     /** WAN byte counter from statistics candidates; first parseable wins. */
-    private fun fetchCounter(): Long? {
+    private fun fetchCounter(): Pair<Long, Long>? {
         val paths = listOf(
             "/api/ntwk/wan_statistics", "/api/ntwk/statistics", "/api/system/statistics",
             "/api/ntwk/WanStatistics", "/api/ntwk/wan_info", "/api/ntwk/wan",
@@ -188,7 +190,7 @@ class RouterClient(private val ip: String) {
         return null
     }
 
-    private fun findCounter(raw: String): Long? {
+    private fun findCounter(raw: String): Pair<Long, Long>? {
         val objs = mutableListOf<JSONObject>()
         runCatching { JSONObject(raw) }.getOrNull()?.let { objs.add(it) }
         runCatching { JSONArray(raw) }.getOrNull()?.let { a ->
@@ -212,7 +214,7 @@ class RouterClient(private val ip: String) {
             }
         }
         objs.forEach { scan(it) }
-        return if (found && rx + tx > 0) rx + tx else null
+        return if (found && rx + tx > 0) rx to tx else null
     }
 
     /** Returns (ssid, channel, mode); tries known HG-family Wi-Fi endpoints. */

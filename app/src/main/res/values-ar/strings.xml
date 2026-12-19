@@ -41,4 +41,12 @@
     <string name="usage_unknown">عدّاد الراوتر لسه مش مبلغ عنه؛ العد يبدأ لما يظهر.</string>
     <string name="grant_usage">السماح بالوصول للاستخدام</string>
     <string name="grant_usage_hint">عشان نعرض استهلاك موبايلك واي فاي وداتا منفصلين.</string>
+    <string name="live_speed">السرعة اللحظية</string>
+    <string name="new_device">جهاز جديد اتصل</string>
+    <string name="about">حول التطبيق والدليل</string>
+    <string name="guide_usage">استهلاك البيت بيتحسب من عدّاد الراوتر من أول قراءة. استهلاك الموبايل محتاج إذن الوصول للاستخدام وبيفصل الواي فاي (أزرق) عن الداتا (أخضر).</string>
+    <string name="guide_devices">الاسم الأخضر = متصل، والرمادي = غير متصل. دوس القلم عشان تسمي الجهاز محلياً؛ الراوتر ما بيتغيرش.</string>
+    <string name="guide_live">السرعة اللحظية والداشبورد بيتحدثوا كل ٣ ثواني والتطبيق مفتوح. وبيظهر إشعار لما جهاز جديد يدخل الشبكة.</string>
+    <string name="guide_privacy">قراءة فقط وخصوصية: باسورد الأدمن يفضل مشفر على موبايلك، ومفيش حاجة بتطلع بره شبكة البيت.</string>
+    <string name="dismiss">إخفاء</string>
 </resources>

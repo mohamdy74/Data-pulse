@@ -41,4 +41,12 @@
     <string name="usage_unknown">Router counter not reported yet; counting starts when it appears.</string>
     <string name="grant_usage">Allow usage access</string>
     <string name="grant_usage_hint">To show this phone\'s Wi-Fi and mobile usage separately.</string>
+    <string name="live_speed">Live speed</string>
+    <string name="new_device">New device connected</string>
+    <string name="about">About &amp; guide</string>
+    <string name="guide_usage">Home usage counts from the router counter since first reading. Phone usage needs Usage Access and splits Wi-Fi (blue) from mobile data (green).</string>
+    <string name="guide_devices">Green name = connected, grey = offline. Tap the pencil to rename a device locally; the router is not changed.</string>
+    <string name="guide_live">Live speed and the dashboard refresh every 3 seconds while the app is open. A notification appears when a new device joins.</string>
+    <string name="guide_privacy">Read-only and private: the admin password stays encrypted on this phone, nothing leaves your home network.</string>
+    <string name="dismiss">Dismiss</string>
 </resources>
