@@ -34,4 +34,11 @@
     <string name="save">Save</string>
     <string name="cancel">Cancel</string>
     <string name="clear_name">Use router name</string>
+    <string name="home_usage">Home usage</string>
+    <string name="phone_usage">My phone</string>
+    <string name="today">Today</string>
+    <string name="this_month">This month</string>
+    <string name="usage_unknown">Router counter not reported yet; counting starts when it appears.</string>
+    <string name="grant_usage">Allow usage access</string>
+    <string name="grant_usage_hint">To show this phone\'s Wi-Fi and mobile usage separately.</string>
 </resources>

@@ -19,7 +19,7 @@ data class Dashboard(
     val dslStatus: String?, val downMbps: Double?, val upMbps: Double?,
     val downMaxMbps: Double?, val upMaxMbps: Double?, val snrDown: String?, val snrUp: String?,
     val devices: List<Device>, val ssid: String?, val channel: String?, val wifiMode: String?,
-    val uptimeSec: Long?, val model: String?,
+    val uptimeSec: Long?, val model: String?, val wanCounterBytes: Long? = null,
 )
 sealed class RouterResult {
     data class Ok(val dashboard: Dashboard) : RouterResult()
@@ -94,6 +94,13 @@ class RouterClient(private val ip: String) {
             .joinToString("") { "%02x".format(it) }
 
     fun fetch(user: String, password: String): RouterResult {
+        // Reuse session for 3s auto-refresh; full login only when it expires.
+        if (cookie.isNotEmpty()) {
+            val cached = runCatching { fetchData() }.getOrNull()
+            if (cached != null && (cached.dslStatus != null || cached.devices.isNotEmpty()))
+                return RouterResult.Ok(cached)
+            cookie = ""
+        }
         return try {
             var param: String? = null; var token: String? = null; var detail = "no reply"
             outer@ for (sch in listOf("https", "http")) {
@@ -119,34 +126,40 @@ class RouterClient(private val ip: String) {
                 return RouterResult.Fail(RouterResult.Kind.BAD_CREDENTIALS,
                     "login HTTP $lastStatus: $lastSnippet")
 
-            // Parallel reads: sequential round-trips made login feel hung.
-            val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
-            val fDsl = pool.submit<JSONObject?> { runCatching { JSONObject(request("/api/ntwk/dslinfo")) }.getOrNull() }
-            val fInfo = pool.submit<JSONObject?> { runCatching { JSONObject(request("/api/system/deviceinfo")) }.getOrNull() }
-            val fDev = pool.submit<List<Device>> { parseDevices(runCatching { request("/api/system/HostInfo") }.getOrNull()) }
-            val fWifi = pool.submit<Triple<String?, String?, String?>?> { fetchWifi() }
-            val dsl = fDsl.get(); val info = fInfo.get()
-            val devices = fDev.get(); val wifi = fWifi.get()
-            pool.shutdown()
-            fun rate(o: JSONObject?, k: String) = o?.optDouble(k, Double.NaN)
-                ?.takeIf { !it.isNaN() && it > 0 }?.div(1024.0)
-            RouterResult.Ok(Dashboard(
-                dslStatus = dsl?.optString("Status")?.ifBlank { null },
-                downMbps = rate(dsl, "DownCurrRate"), upMbps = rate(dsl, "UpCurrRate"),
-                downMaxMbps = rate(dsl, "DownstreamMaxBitRate"), upMaxMbps = rate(dsl, "UpstreamMaxBitRate"),
-                snrDown = dsl?.optString("DownstreamNoiseMargin")?.ifBlank { null }
-                    ?: dsl?.optString("DownNoiseMargin")?.ifBlank { null },
-                snrUp = dsl?.optString("UpstreamNoiseMargin")?.ifBlank { null }
-                    ?: dsl?.optString("UpNoiseMargin")?.ifBlank { null },
-                devices = devices,
-                ssid = wifi?.first, channel = wifi?.second, wifiMode = wifi?.third,
-                uptimeSec = info?.optLong("UpTime", -1)?.takeIf { it >= 0 },
-                model = info?.optString("DeviceName")?.ifBlank { null },
-            ))
+            RouterResult.Ok(fetchData())
         } catch (e: Exception) {
             RouterResult.Fail(RouterResult.Kind.UNREACHABLE,
                 e.javaClass.simpleName + ": " + (e.message ?: ""))
         }
+    }
+
+
+    private fun fetchData(): Dashboard {
+        // Parallel reads: sequential round-trips made login feel hung.
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        val fDsl = pool.submit<JSONObject?> { runCatching { JSONObject(request("/api/ntwk/dslinfo")) }.getOrNull() }
+        val fInfo = pool.submit<JSONObject?> { runCatching { JSONObject(request("/api/system/deviceinfo")) }.getOrNull() }
+        val fDev = pool.submit<List<Device>> { parseDevices(runCatching { request("/api/system/HostInfo") }.getOrNull()) }
+        val fWifi = pool.submit<Triple<String?, String?, String?>?> { fetchWifi() }
+        val fCounter = pool.submit<Long?> { fetchCounter() }
+        val dsl = fDsl.get(); val info = fInfo.get()
+        val devices = fDev.get(); val wifi = fWifi.get(); val counter = fCounter.get()
+        pool.shutdown()
+        fun rate(o: JSONObject?, k: String) = o?.optDouble(k, Double.NaN)
+            ?.takeIf { !it.isNaN() && it > 0 }?.div(1024.0)
+        return Dashboard(
+            dslStatus = dsl?.optString("Status")?.ifBlank { null },
+            downMbps = rate(dsl, "DownCurrRate"), upMbps = rate(dsl, "UpCurrRate"),
+            downMaxMbps = rate(dsl, "DownstreamMaxBitRate"), upMaxMbps = rate(dsl, "UpstreamMaxBitRate"),
+            snrDown = dsl?.optString("DownstreamNoiseMargin")?.ifBlank { null }
+                ?: dsl?.optString("DownNoiseMargin")?.ifBlank { null },
+            snrUp = dsl?.optString("UpstreamNoiseMargin")?.ifBlank { null }
+                ?: dsl?.optString("UpNoiseMargin")?.ifBlank { null },
+            devices = devices,
+            ssid = wifi?.first, channel = wifi?.second, wifiMode = wifi?.third,
+            uptimeSec = info?.optLong("UpTime", -1)?.takeIf { it >= 0 },
+            model = info?.optString("DeviceName")?.ifBlank { null }, wanCounterBytes = counter,
+        )
     }
 
     private fun parseDevices(raw: String?): List<Device> {
@@ -160,6 +173,46 @@ class RouterClient(private val ip: String) {
                 active = o.optBoolean("Active"), iface = o.optString("Layer2Interface"),
             )
         }.sortedByDescending { it.active }
+    }
+
+    /** WAN byte counter from statistics candidates; first parseable wins. */
+    private fun fetchCounter(): Long? {
+        val paths = listOf(
+            "/api/ntwk/wan_statistics", "/api/ntwk/statistics", "/api/system/statistics",
+            "/api/ntwk/WanStatistics", "/api/ntwk/wan_info", "/api/ntwk/wan",
+        )
+        for (p in paths) {
+            val raw = runCatching { request(p) }.getOrNull() ?: continue
+            findCounter(raw)?.let { return it }
+        }
+        return null
+    }
+
+    private fun findCounter(raw: String): Long? {
+        val objs = mutableListOf<JSONObject>()
+        runCatching { JSONObject(raw) }.getOrNull()?.let { objs.add(it) }
+        runCatching { JSONArray(raw) }.getOrNull()?.let { a ->
+            for (i in 0 until a.length()) a.optJSONObject(i)?.let { objs.add(it) }
+        }
+        var rx = 0L; var tx = 0L; var found = false
+        fun scan(o: JSONObject) {
+            val keys = o.keys()
+            while (keys.hasNext()) {
+                val k = keys.next(); val v = o.opt(k)
+                if (v is JSONObject) scan(v)
+                else if (v is JSONArray) for (i in 0 until v.length())
+                    v.optJSONObject(i)?.let { scan(it) }
+                else {
+                    val n = (v as? Number)?.toLong()
+                        ?: v?.toString()?.toLongOrNull() ?: continue
+                    val lk = k.lowercase()
+                    if ("byte" in lk && ("receiv" in lk || "down" in lk || lk.contains("rx"))) { rx += n; found = true }
+                    if ("byte" in lk && ("sent" in lk || "up" in lk || lk.contains("tx"))) { tx += n; found = true }
+                }
+            }
+        }
+        objs.forEach { scan(it) }
+        return if (found && rx + tx > 0) rx + tx else null
     }
 
     /** Returns (ssid, channel, mode); tries known HG-family Wi-Fi endpoints. */

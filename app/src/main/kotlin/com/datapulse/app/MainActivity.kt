@@ -1,6 +1,8 @@
 package com.datapulse.app
 
+import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -35,6 +37,9 @@ import androidx.compose.ui.unit.sp
 import com.datapulse.app.router.Dashboard
 import com.datapulse.app.router.Device
 import com.datapulse.app.router.DeviceNames
+import com.datapulse.app.router.HomeUsageStore
+import com.datapulse.app.router.PhoneUsage
+import com.datapulse.app.router.UsagePair
 import com.datapulse.app.router.RouterClient
 import com.datapulse.app.router.RouterResult
 import com.datapulse.app.router.SecureStore
@@ -42,6 +47,7 @@ import com.datapulse.app.ui.theme.DataGreen
 import com.datapulse.app.ui.theme.DataPulseTheme
 import com.datapulse.app.ui.theme.WifiBlue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -65,6 +71,11 @@ fun DataPulseApp() {
     val scope = rememberCoroutineScope()
 
     val deviceNames = remember { DeviceNames(context) }
+    val homeUsageStore = remember { HomeUsageStore(context) }
+    var homeUsage by remember { mutableStateOf<UsagePair?>(null) }
+    var phoneUsage by remember { mutableStateOf<Pair<UsagePair, UsagePair>?>(null) }
+    var client by remember { mutableStateOf<RouterClient?>(null) }
+    var clientIp by remember { mutableStateOf("") }
     var customNames by remember { mutableStateOf(deviceNames.all()) }
     fun connect(ip: String, user: String, pass: String, save: Boolean) {
         if (loading) return
@@ -72,14 +83,19 @@ fun DataPulseApp() {
         scope.launch {
             // Network + Keystore encryption off the main thread: no hang on tap.
             val result = withContext(Dispatchers.IO) {
-                val r = RouterClient(ip).fetch(user, pass)
-                if (r is RouterResult.Ok && save) store.save(ip, user, pass)
+                if (client == null || clientIp != ip) { client = RouterClient(ip); clientIp = ip }
+                val r = client!!.fetch(user, pass)
+                if (r is RouterResult.Ok) {
+                    if (save) store.save(ip, user, pass)
+                    homeUsage = homeUsageStore.record(r.dashboard.wanCounterBytes)
+                    phoneUsage = PhoneUsage.read(context)
+                }
                 r
             }
             loading = false
             when (result) {
                 is RouterResult.Ok -> dashboard = result.dashboard
-                is RouterResult.Fail -> error = result
+                is RouterResult.Fail -> if (dashboard == null) error = result
             }
         }
     }
@@ -92,6 +108,9 @@ fun DataPulseApp() {
         }
     }
     LaunchedEffect(Unit) { connectSaved() }
+    LaunchedEffect(dashboard != null) {
+        if (dashboard != null) while (true) { delay(3000); connectSaved() }
+    }
 
     DataPulseTheme(darkTheme = dark) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -115,7 +134,10 @@ fun DataPulseApp() {
                 if (d == null) {
                     LoginCard(store, loading, error) { ip, u, p -> connect(ip, u, p, save = true) }
                 } else {
-                    DashboardView(d, customNames,
+                    DashboardView(d, customNames, homeUsage, phoneUsage,
+                        onGrantUsage = {
+                            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                        },
                         onRename = { mac, name ->
                             deviceNames.set(mac, name); customNames = deviceNames.all()
                         },
@@ -171,6 +193,8 @@ private fun LoginCard(store: SecureStore, loading: Boolean, error: RouterResult.
 
 @Composable
 private fun DashboardView(d: Dashboard, customNames: Map<String, String>,
+                          homeUsage: UsagePair?, phoneUsage: Pair<UsagePair, UsagePair>?,
+                          onGrantUsage: () -> Unit,
                           onRename: (String, String) -> Unit, onLogout: () -> Unit) {
     var renaming by remember { mutableStateOf<Device?>(null) }
     val online = d.devices.count { it.active }
@@ -207,6 +231,9 @@ private fun DashboardView(d: Dashboard, customNames: Map<String, String>,
                     d.wifiMode?.let { Text(stringResource(R.string.mode, it)) }
                 }
             }
+        }
+        item(key = "usage", contentType = "usage") {
+            UsageCard(homeUsage, phoneUsage, onGrantUsage)
         }
         item {
             Text("${stringResource(R.string.devices)} · $online/${d.devices.size}",
@@ -259,7 +286,7 @@ private fun DeviceCard(dev: Device, customName: String?, onRename: () -> Unit) {
             Box(Modifier.size(11.dp).clip(CircleShape).background(accent))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(customName ?: dev.name, fontWeight = FontWeight.SemiBold,
-                    color = if (dev.active) MaterialTheme.colorScheme.onSurface else accent,
+                    color = accent,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(listOfNotNull(customName?.let { dev.name }, dev.ip, dev.mac, dev.iface)
                         .filter { it.isNotBlank() }.joinToString(" · "),
@@ -305,4 +332,56 @@ private fun RenameDialog(dev: Device, current: String, onDismiss: () -> Unit,
                 TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
             }
         })
+}
+
+
+@Composable
+private fun UsageCard(home: UsagePair?, phone: Pair<UsagePair, UsagePair>?,
+                      onGrantUsage: () -> Unit) {
+    Card(shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(R.string.home_usage), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            if (home == null) Text(stringResource(R.string.usage_unknown),
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+            else UsageRows(home, WifiBlue)
+            HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+            Text(stringResource(R.string.phone_usage), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            if (phone == null) {
+                Text(stringResource(R.string.grant_usage_hint),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                OutlinedButton(onClick = onGrantUsage) { Text(stringResource(R.string.grant_usage)) }
+            } else {
+                Text(stringResource(R.string.wifi), color = WifiBlue, fontWeight = FontWeight.SemiBold)
+                UsageRows(phone.first, WifiBlue)
+                Text(stringResource(R.string.mobile_data), color = DataGreen, fontWeight = FontWeight.SemiBold)
+                UsageRows(phone.second, DataGreen)
+            }
+        }
+    }
+}
+
+@Composable
+private fun UsageRows(u: UsagePair, accent: Color) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.today),
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+            Text(formatBytes(u.todayBytes), fontSize = 22.sp,
+                fontWeight = FontWeight.Bold, color = accent, maxLines = 1, softWrap = false)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.this_month),
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+            Text(formatBytes(u.monthBytes), fontSize = 22.sp,
+                fontWeight = FontWeight.Bold, color = accent, maxLines = 1, softWrap = false)
+        }
+    }
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1_000_000_000 -> "%.2f GB".format(bytes / 1e9)
+    bytes >= 1_000_000 -> "%.1f MB".format(bytes / 1e6)
+    bytes >= 1_000 -> "%.0f KB".format(bytes / 1e3)
+    else -> "$bytes B"
 }

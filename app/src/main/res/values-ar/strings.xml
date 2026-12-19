@@ -34,4 +34,11 @@
     <string name="save">حفظ</string>
     <string name="cancel">إلغاء</string>
     <string name="clear_name">استخدم اسم الراوتر</string>
+    <string name="home_usage">استهلاك البيت</string>
+    <string name="phone_usage">موبايلي</string>
+    <string name="today">النهاردة</string>
+    <string name="this_month">الشهر ده</string>
+    <string name="usage_unknown">عدّاد الراوتر لسه مش مبلغ عنه؛ العد يبدأ لما يظهر.</string>
+    <string name="grant_usage">السماح بالوصول للاستخدام</string>
+    <string name="grant_usage_hint">عشان نعرض استهلاك موبايلك واي فاي وداتا منفصلين.</string>
 </resources>
