@@ -9,6 +9,8 @@ gradle.buildFinished {
         var c: Throwable? = f
         val sb = StringBuilder()
         while (c != null) { sb.append(c.javaClass.simpleName).append(": ").append(c.message).append(" || "); c = c.cause }
-        println("::error::BUILDFAIL " + sb.toString().replace("\n", " | ").take(3000))
+        val msg = "BUILDFAIL " + sb.toString().replace("\n", " | ").take(3000)
+        println(msg)
+        System.getenv("GITHUB_STEP_SUMMARY")?.let { java.io.File(it).appendText(msg + "\n") }
     }
 }
