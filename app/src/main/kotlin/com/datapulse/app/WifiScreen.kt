@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.datapulse.app.router.WifiSettings
 import com.datapulse.app.ui.theme.WifiBlue
+import com.datapulse.app.ui.theme.WarningAmber
 
 // Metrics copied 1:1 from preview/wifi_render.py (780px wide = 390dp):
 // outer margin 20, card radius 22, inner padding 24, field h42 r12,
@@ -180,9 +181,6 @@ fun WifiSettingsScreen(initial: WifiSettings, busy: Boolean, message: String?,
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween,
                     Alignment.CenterVertically) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(stringResource(R.string.wifi_settings),
-                            fontSize = 25.sp, lineHeight = 32.sp,
-                            fontWeight = FontWeight.Bold)
                         Text(stringResource(R.string.wifi_subtitle),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 14.5.sp)
@@ -191,8 +189,7 @@ fun WifiSettingsScreen(initial: WifiSettings, busy: Boolean, message: String?,
             }
             item { Text(stringResource(R.string.section_network), fontWeight=FontWeight.Bold, fontSize=18.sp) }
             item { SectionCard {
-                PrettyField(stringResource(R.string.ssid), ssid, { ssid = it },
-                    trailingLabel = "SSID")
+                PrettyField(stringResource(R.string.ssid_label), ssid, { ssid = it })
                 PrettyField(stringResource(R.string.wifi_password), pass, { pass = it },
                     password = true, placeholder = "••••••••••")
                 if (ssidErr) Text(stringResource(R.string.ssid_error), color=MaterialTheme.colorScheme.error, fontSize=13.sp)
@@ -233,6 +230,11 @@ fun WifiSettingsScreen(initial: WifiSettings, busy: Boolean, message: String?,
                     stringResource(R.string.mode_hint, initial.mode),
                     stringResource(R.string.mode_inside), mode,
                     listOf("802.11b/g/n", "802.11b/g", "802.11g", "802.11b")) { mode = it }
+                if (mode == "802.11g" || mode == "802.11b")
+                    Surface(shape=RoundedCornerShape(50), color=WarningAmber.copy(alpha=0.15f)) {
+                        Text(stringResource(R.string.legacy_mode_warn), color=WarningAmber,
+                            fontSize=13.sp, fontWeight=FontWeight.SemiBold,
+                            modifier=Modifier.padding(horizontal=10.dp, vertical=4.dp)) }
                 PrettyDropdown(stringResource(R.string.rate_label),
                     stringResource(R.string.rate_hint, initial.rate), "", rate,
                     listOf("Auto") + (1..54).map { it.toString() }) { rate = it }

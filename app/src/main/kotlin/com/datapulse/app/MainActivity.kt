@@ -64,6 +64,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import com.datapulse.app.ui.theme.DataGreen
 import com.datapulse.app.ui.theme.DataPulseTheme
 import com.datapulse.app.ui.theme.WifiBlue
+import com.datapulse.app.ui.theme.DownloadSky
+import com.datapulse.app.ui.theme.UploadViolet
+import com.datapulse.app.ui.theme.MobileTeal
+import com.datapulse.app.ui.theme.WarningAmber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -193,12 +197,12 @@ fun DataPulseApp() {
                     Column {
                         Text(stringResource(when { dashboard==null -> R.string.app_name; tab==0 -> R.string.tab_home; tab==1 -> R.string.tab_devices; tab==2 -> R.string.wifi; tab==3 -> R.string.tab_usage; else -> R.string.tab_settings }),
                             fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                        if (dashboard != null) Text(stringResource(R.string.updated_now),
+                        if (dashboard != null && tab != 4) Text(stringResource(R.string.updated_now),
                             color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                     }
-                    if (dashboard != null) IconButton(onClick = { connectSaved() }, enabled = !loading,
+                    if (dashboard != null && tab != 4) IconButton(onClick = { connectSaved() }, enabled = !loading,
                         modifier = Modifier.size(48.dp)) {
-                        if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = WifiBlue)
+                        if (loading) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = WifiBlue) }
                         else Icon(Icons.Filled.Refresh, stringResource(R.string.refresh))
                     }
                 }
@@ -231,10 +235,11 @@ fun DataPulseApp() {
                         Text(stringResource(R.string.preferences), fontWeight=FontWeight.Bold, fontSize=18.sp)
                         Card(shape=RoundedCornerShape(16.dp), colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.padding(8.dp)) {
-                                ListItem(headlineContent={Text(stringResource(R.string.toggle_theme))},
-                                    trailingContent={Text(if(dark) "Dark" else "Light", color=MaterialTheme.colorScheme.onSurfaceVariant)},
+                                ListItem(headlineContent={Text(stringResource(R.string.theme_label))},
+                                    trailingContent={Row(verticalAlignment=Alignment.CenterVertically){Text(if(dark) "Dark" else "Light", color=MaterialTheme.colorScheme.onSurfaceVariant); Text("  ›", color=MaterialTheme.colorScheme.onSurfaceVariant)}},
                                     modifier=Modifier.clickable{darkTheme=!dark})
                                 ListItem(headlineContent={Text(stringResource(R.string.about))},
+                                    trailingContent={Text("›", color=MaterialTheme.colorScheme.onSurfaceVariant)},
                                     modifier=Modifier.clickable{showAbout=true})
                             }
                         }
@@ -400,15 +405,15 @@ private fun DashboardView(d: Dashboard, customNames: Map<String, String>,
                 }
             }
         }
-        if (tab == 3 || tab == 0) item(key = "live", contentType = "live") {
+        if (tab == 3) item(key = "live", contentType = "live") {
             Card(shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(stringResource(R.string.live_throughput), fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     Text(stringResource(R.string.live_throughput_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        SpeedBox(Modifier.weight(1f), stringResource(R.string.download), liveDown, WifiBlue)
-                        SpeedBox(Modifier.weight(1f), stringResource(R.string.upload), liveUp, DataGreen)
+                        SpeedBox(Modifier.weight(1f), stringResource(R.string.download), liveDown, DownloadSky)
+                        SpeedBox(Modifier.weight(1f), stringResource(R.string.upload), liveUp, UploadViolet)
                     }
                 }
             }
@@ -420,8 +425,8 @@ private fun DashboardView(d: Dashboard, customNames: Map<String, String>,
                     Text(stringResource(R.string.dsl_line) + (d.dslStatus?.let { " · $it" } ?: ""),
                         fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        SpeedBox(Modifier.weight(1f), stringResource(R.string.download), d.downMbps, WifiBlue)
-                        SpeedBox(Modifier.weight(1f), stringResource(R.string.upload), d.upMbps, DataGreen)
+                        SpeedBox(Modifier.weight(1f), stringResource(R.string.download), d.downMbps, DownloadSky)
+                        SpeedBox(Modifier.weight(1f), stringResource(R.string.upload), d.upMbps, UploadViolet)
                     }
                     d.downMaxMbps?.let { Text(stringResource(R.string.max_rate, "%.1f".format(it)),
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)) }
@@ -477,6 +482,19 @@ private fun DashboardView(d: Dashboard, customNames: Map<String, String>,
                     DeviceCard(dev, customNames[dev.mac.uppercase()]) { detail = dev } }
             }
         }
+        if (tab == 0) item(key = "live", contentType = "live") {
+            Card(shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(stringResource(R.string.live_throughput), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(stringResource(R.string.live_throughput_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        SpeedBox(Modifier.weight(1f), stringResource(R.string.download), liveDown, DownloadSky)
+                        SpeedBox(Modifier.weight(1f), stringResource(R.string.upload), liveUp, UploadViolet)
+                    }
+                }
+            }
+        }
         if (tab == 3) item(key = "usage", contentType = "usage") {
             UsageCard(homeUsage, phoneUsage, onGrantUsage, onRefresh)
         }
@@ -486,10 +504,10 @@ private fun DashboardView(d: Dashboard, customNames: Map<String, String>,
                     placeholder={Text(stringResource(R.string.search_devices))},
                     leadingIcon={Icon(Icons.Filled.Search, null)}, shape=RoundedCornerShape(12.dp))
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    listOf(stringResource(R.string.filter_all),
+                    listOf(stringResource(R.string.filter_all_count, d.devices.size),
                         stringResource(R.string.filter_online, online),
                         stringResource(R.string.filter_offline, d.devices.size-online)).forEachIndexed { i,label ->
-                        FilterChip(selected=filter==i, onClick={filter=i}, label={Text(label)}) }
+                        FilterChip(selected=filter==i, onClick={filter=i}, label={Text(label)}, colors=FilterChipDefaults.filterChipColors(selectedContainerColor=WifiBlue.copy(alpha=0.18f), selectedLabelColor=WifiBlue), border=FilterChipDefaults.filterChipBorder(enabled=true, selected=filter==i, selectedBorderColor=WifiBlue, borderColor=MaterialTheme.colorScheme.outlineVariant)) }
                 }
             }
         }
@@ -634,8 +652,8 @@ private fun UsageCard(home: UsagePair?, phone: Pair<UsagePair, UsagePair>?,
             } else {
                 Text(stringResource(R.string.wifi), color = WifiBlue, fontWeight = FontWeight.SemiBold)
                 UsageRows(phone.first, WifiBlue)
-                Text(stringResource(R.string.mobile_data), color = DataGreen, fontWeight = FontWeight.SemiBold)
-                UsageRows(phone.second, DataGreen)
+                Text(stringResource(R.string.mobile_data), color = MobileTeal, fontWeight = FontWeight.SemiBold)
+                UsageRows(phone.second, MobileTeal)
             }
         }
     }

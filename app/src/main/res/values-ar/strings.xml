@@ -93,7 +93,7 @@
     <string name="toggle_theme">تبديل فاتح / داكن</string>
     <string name="updated_now">اتحدث دلوقتي</string>
     <string name="connected">متصل</string>
-    <string name="legacy_mode_warn">الوضع القديم بيخنق السرعة — b/g/n أسرع</string>
+    <string name="legacy_mode_warn">وضع 802.11g بيخنق الواي فاي تحت سرعة خط DSL — b/g/n أسرع</string>
     <string name="devices_kpi">أجهزة متصلة</string>
     <string name="usage_today">استهلاك النهاردة</string>
     <string name="usage_month">استهلاك الشهر</string>
@@ -121,4 +121,7 @@
     <string name="ssid_error">اسم الشبكة مطلوب</string>
     <string name="pass_error">باسورد الواي فاي 8 حروف على الأقل</string>
     <string name="max_range">من 1 لحد 32 جهاز</string>
+    <string name="theme_label">المظهر</string>
+    <string name="filter_all_count">الكل %1$d</string>
+    <string name="ssid_label">اسم الشبكة (SSID)</string>
 </resources>

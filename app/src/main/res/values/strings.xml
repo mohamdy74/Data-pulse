@@ -93,7 +93,7 @@
     <string name="toggle_theme">Switch light / dark</string>
     <string name="updated_now">Updated just now</string>
     <string name="connected">Connected</string>
-    <string name="legacy_mode_warn">Legacy mode limits speed — b/g/n is faster</string>
+    <string name="legacy_mode_warn">802.11g caps Wi-Fi below your DSL line speed — b/g/n is faster</string>
     <string name="devices_kpi">Devices online</string>
     <string name="usage_today">Usage today</string>
     <string name="usage_month">Usage this month</string>
@@ -121,4 +121,7 @@
     <string name="ssid_error">Network name is required</string>
     <string name="pass_error">Wi-Fi password must be at least 8 characters</string>
     <string name="max_range">1 to 32 devices</string>
+    <string name="theme_label">Theme</string>
+    <string name="filter_all_count">All %1$d</string>
+    <string name="ssid_label">Network name (SSID)</string>
 </resources>
