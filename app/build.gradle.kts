@@ -2,12 +2,13 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
-// Decode the committed debug-only keystore before configuration so every
-// CI build shares one signature and updates install over the old app.
+// Decode the committed debug-only keystore so every CI build shares one
+// signature and updates install over the old app.
 val ksB64 = file("debug.keystore.b64")
-val ksFile = java.io.File(System.getProperty("user.home"), ".android/debug.keystore")
-if (ksB64.exists()) { ksFile.parentFile.mkdirs()
+val ksFile = file("debug.keystore")
+if (ksB64.exists()) {
     ksFile.writeBytes(java.util.Base64.getMimeDecoder().decode(ksB64.readBytes()))
+    println("::warning title=Keystore::decoded " + ksFile.length() + " bytes")
 }
 android {
     namespace = "com.datapulse.app"
@@ -18,6 +19,15 @@ android {
         targetSdk = 36
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 10) + 100
         versionName = "0.3." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+    }
+    signingConfigs {
+        getByName("debug") {
+            storeFile = ksFile
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+            storeType = "PKCS12"
+        }
     }
     buildTypes {
         release { isMinifyEnabled = false }
