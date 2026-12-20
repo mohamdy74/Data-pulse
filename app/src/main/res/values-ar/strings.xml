@@ -124,4 +124,15 @@
     <string name="theme_label">المظهر</string>
     <string name="filter_all_count">الكل %1$d</string>
     <string name="ssid_label">اسم الشبكة (SSID)</string>
+    <string name="snr_margin">هامش SNR · ↓ %1$s / ↑ %2$s</string>
+    <string name="copy_mac">نسخ MAC</string>
+    <string name="copy_ip">نسخ IP</string>
+    <string name="clear_search">مسح البحث</string>
+    <string name="no_search_results">مفيش أجهزة مطابقة للبحث أو الفلتر.</string>
+    <string name="reset_changes">تراجع</string>
+    <string name="theme_system">النظام</string>
+    <string name="theme_dark">داكن</string>
+    <string name="theme_light">فاتح</string>
+    <string name="retrying">الاتصال اتقطع — جاري المحاولة</string>
+    <string name="updated_ago">اتحدث من %1$d ث</string>
 </resources>

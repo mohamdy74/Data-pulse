@@ -10,21 +10,37 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Router credentials encrypted with an Android Keystore AES-GCM key. Never logged. */
+/** Router credentials encrypted with an Android Keystore AES-GCM key. Cached in memory to avoid Binder IPC per poll. */
 class SecureStore(context: Context) {
     private val prefs = context.getSharedPreferences("router_secure", Context.MODE_PRIVATE)
+    private val appPrefs = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+
+    @Volatile private var cachedKey: SecretKey? = null
+    @Volatile private var cachedPassword: String? = null
+    @Volatile private var passwordLoaded: Boolean = false
+    @Volatile private var cachedIp: String? = null
+    @Volatile private var cachedUser: String? = null
+    @Volatile private var cachedEndpoint: String? = null
+    @Volatile private var cachedThemeMode: String? = null
 
     private fun key(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
-        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        gen.init(
-            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .build()
-        )
-        return gen.generateKey()
+        cachedKey?.let { return it }
+        synchronized(this) {
+            cachedKey?.let { return it }
+            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val existing = (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
+            val resolved = existing ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+                init(
+                    KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .build()
+                )
+                generateKey()
+            }
+            cachedKey = resolved
+            return resolved
+        }
     }
 
     private fun encrypt(plain: String): String {
@@ -46,14 +62,56 @@ class SecureStore(context: Context) {
     }
 
     fun save(ip: String, user: String, password: String) {
+        synchronized(this) {
+            cachedIp = ip
+            cachedUser = user
+            cachedPassword = password
+            passwordLoaded = true
+        }
         prefs.edit().putString("ip", ip).putString("user", user)
             .putString("pass", encrypt(password)).apply()
     }
-    fun ip(): String = prefs.getString("ip", "192.168.1.1") ?: "192.168.1.1"
-    fun user(): String = prefs.getString("user", "admin") ?: "admin"
-    fun password(): String? = decrypt(prefs.getString("pass", null))
-    fun endpoint(): String = prefs.getString("endpoint", "") ?: ""
-    fun saveEndpoint(e: String) { prefs.edit().putString("endpoint", e).apply() }
-    fun clear() { prefs.edit().clear().apply() }
+
+    fun ip(): String = cachedIp ?: (prefs.getString("ip", "192.168.1.1") ?: "192.168.1.1").also { cachedIp = it }
+
+    fun user(): String = cachedUser ?: (prefs.getString("user", "admin") ?: "admin").also { cachedUser = it }
+
+    fun password(): String? {
+        if (passwordLoaded) return cachedPassword
+        synchronized(this) {
+            if (passwordLoaded) return cachedPassword
+            cachedPassword = decrypt(prefs.getString("pass", null))
+            passwordLoaded = true
+            return cachedPassword
+        }
+    }
+
+    fun endpoint(): String = cachedEndpoint ?: (prefs.getString("endpoint", "") ?: "").also { cachedEndpoint = it }
+
+    fun saveEndpoint(e: String) {
+        if (cachedEndpoint == e) return
+        cachedEndpoint = e
+        prefs.edit().putString("endpoint", e).apply()
+    }
+
+    fun themeMode(): String = cachedThemeMode ?: (appPrefs.getString("theme_mode", "system") ?: "system").also { cachedThemeMode = it }
+
+    fun saveThemeMode(mode: String) {
+        if (cachedThemeMode == mode) return
+        cachedThemeMode = mode
+        appPrefs.edit().putString("theme_mode", mode).apply()
+    }
+
+    fun clear() {
+        synchronized(this) {
+            cachedPassword = null
+            passwordLoaded = true
+            cachedIp = null
+            cachedUser = null
+            cachedEndpoint = null
+        }
+        prefs.edit().clear().apply()
+    }
+
     private companion object { const val ALIAS = "datapulse_router_key" }
 }

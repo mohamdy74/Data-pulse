@@ -124,4 +124,15 @@
     <string name="theme_label">Theme</string>
     <string name="filter_all_count">All %1$d</string>
     <string name="ssid_label">Network name (SSID)</string>
+    <string name="snr_margin">SNR margin · ↓ %1$s / ↑ %2$s</string>
+    <string name="copy_mac">Copy MAC</string>
+    <string name="copy_ip">Copy IP</string>
+    <string name="clear_search">Clear search</string>
+    <string name="no_search_results">No devices match your search or filter.</string>
+    <string name="reset_changes">Reset</string>
+    <string name="theme_system">System</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_light">Light</string>
+    <string name="retrying">Connection interrupted — retrying</string>
+    <string name="updated_ago">Updated %1$ds ago</string>
 </resources>
