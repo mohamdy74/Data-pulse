@@ -54,7 +54,7 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
                 sslSocketFactory = trustAllFactory()
                 hostnameVerifier = HostnameVerifier { _, _ -> true }
             }
-            connectTimeout = 2500; readTimeout = 2500
+            connectTimeout = 1500; readTimeout = 1500
             instanceFollowRedirects = true
             setRequestProperty("Referer", "$scheme://$ip/")
             setRequestProperty("User-Agent", "Mozilla/5.0")
@@ -92,6 +92,10 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
             Regex(""""csrf_token"\s*:\s*"([^"]+)""""))
         // One shared pool: creating threads every 3s refresh caused jank.
         var counterPath: String = ""
+        var counterFailAt: Long = 0
+        var wifiCache: WifiSettings? = null
+        var wifiCacheAt: Long = 0
+        var wifiFailAt: Long = 0
         val pool: java.util.concurrent.ExecutorService =
             java.util.concurrent.Executors.newFixedThreadPool(5)
         val cachedFactory: SSLSocketFactory by lazy {
@@ -207,6 +211,10 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
     /** WAN byte counter; HG-style PascalCase endpoints first, winner cached
      *  so 3s refresh hits one path instead of probing twenty. */
     private fun fetchCounter(): Pair<Long, Long>? {
+        // All candidates failed recently: don't re-probe 14 paths every 3s
+        // refresh (that was the main lag). Retry at most once a minute.
+        if (counterPath.isBlank() &&
+            System.currentTimeMillis() - counterFailAt < 60_000) return null
         val paths = listOf(
             "/api/ntwk/WanStatistics", "/api/ntwk/Statistics",
             "/api/system/Statistics", "/api/ntwk/WlanStatistics",
@@ -223,6 +231,7 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
             if (lastStatus !in 200..299) continue
             findCounter(raw)?.let { counterPath = path; return it }
         }
+        counterFailAt = System.currentTimeMillis()
         return null
     }
 
@@ -295,6 +304,9 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
      * Now: try WlanBasic first, score every candidate object, best wins.
      */
     fun fetchWifi(): WifiSettings? {
+        val now = System.currentTimeMillis()
+        wifiCache?.let { if (now - wifiCacheAt < 30_000) return it }
+        if (wifiCache == null && now - wifiFailAt < 60_000) return null
         val paths = listOf(
             "/api/ntwk/WlanBasic", "/api/ntwk/wlanbasic",
             "/api/ntwk/WlanAdvance", "/api/ntwk/wlan_basic_settings",
@@ -345,6 +357,8 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
             }
             if (bestScore >= 80) break // WlanBasic with full fields: stop probing
         }
+        if (best != null) { wifiCache = best; wifiCacheAt = now }
+        else wifiFailAt = now
         return best
     }
     private fun normalizeMode(m: String): String {
@@ -421,7 +435,7 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
             val err = runCatching { JSONObject(reply).optString("errorCategory") }.getOrNull()
             detail = "$target ${if (payload is JSONArray) "array" else "object"} HTTP $lastStatus err=$err: $lastSnippet"
             if (err == "ok" || lastStatus in 200..204) {
-                Thread.sleep(2500)
+                Thread.sleep(2500); wifiCache = null; wifiFailAt = 0
                 val back = fetchWifi() ?: return "applied, read-back unavailable ($detail)"
                 val ok = back.ssid == want.ssid &&
                     (want.channel == "Auto" || back.channel == want.channel) &&
