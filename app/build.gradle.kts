@@ -5,8 +5,8 @@ plugins {
 // Decode the committed debug-only keystore before configuration so every
 // CI build shares one signature and updates install over the old app.
 val ksB64 = file("debug.keystore.b64")
-val ksFile = file("debug.keystore")
-if (ksB64.exists() && !ksFile.exists()) {
+val ksFile = java.io.File(System.getProperty("user.home"), ".android/debug.keystore")
+if (ksB64.exists()) { ksFile.parentFile.mkdirs()
     ksFile.writeBytes(java.util.Base64.getMimeDecoder()
         .decode(ksB64.readText().replace(Regex("\\s"), "")))
 }
@@ -19,16 +19,6 @@ android {
         targetSdk = 36
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 10) + 100
         versionName = "0.3." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
-    }
-    signingConfigs {
-        getByName("debug") {
-            if (ksFile.exists()) {
-                storeFile = ksFile
-                storePassword = "android"
-                keyAlias = "androiddebugkey"
-                keyPassword = "android"
-            }
-        }
     }
     buildTypes {
         release { isMinifyEnabled = false }
