@@ -186,7 +186,7 @@ fun DataPulseApp() {
 
     DataPulseTheme(darkTheme = dark) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp)) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(20.dp)) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     Text(stringResource(R.string.app_name), fontSize = 30.sp, fontWeight = FontWeight.Bold)
                     Row {
@@ -207,7 +207,7 @@ fun DataPulseApp() {
                 Spacer(Modifier.height(24.dp))
                 val d = dashboard
                 if (d == null) {
-                    LoginCard(store, loading, error) { ip, u, p -> connect(ip, u, p, save = true) }
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { LoginCard(store, loading, error) { ip, u, p -> connect(ip, u, p, save = true) } }
                 } else if (tab == 2 && d.wifi != null) {
                     Box(Modifier.weight(1f)) {
                         WifiSettingsScreen(initial = d.wifi, busy = wifiBusy, message = wifiMsg,

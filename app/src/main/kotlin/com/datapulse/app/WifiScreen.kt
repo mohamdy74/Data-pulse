@@ -171,7 +171,7 @@ fun WifiSettingsScreen(initial: WifiSettings, busy: Boolean, message: String?,
         power = power, hideSsid = hide, maxClients = maxClients)
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        LazyColumn(Modifier.fillMaxSize().safeDrawingPadding()
+        LazyColumn(Modifier.fillMaxSize().safeDrawingPadding().imePadding()
                 .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(15.dp),
             contentPadding = PaddingValues(top = 24.dp, bottom = 24.dp)) {
