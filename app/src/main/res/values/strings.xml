@@ -80,4 +80,15 @@
     <string name="enable_alerts">Enable alerts</string>
     <string name="guide_wifi">Wi-Fi settings change the real router: name, password, channel, power, mode, hiding and max devices. Every change is confirmed first and verified by read-back.</string>
     <string name="guide_notif">Notifications are only requested when a new device joins and you tap Enable alerts — never on first open.</string>
+    <string name="tab_home">Home</string>
+    <string name="tab_devices">Devices</string>
+    <string name="tab_usage">Usage</string>
+    <string name="tab_settings">Settings</string>
+    <string name="router_connected">Router connected</string>
+    <string name="home_router">Home router</string>
+    <string name="line_speed_now">Line speed now</string>
+    <string name="live_hint">Measured live on this phone</string>
+    <string name="devices_online">%1$d online</string>
+    <string name="appearance">Appearance</string>
+    <string name="toggle_theme">Switch light / dark</string>
 </resources>

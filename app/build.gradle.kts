@@ -24,7 +24,9 @@ android {
         }
     }
     buildTypes {
-        release { isMinifyEnabled = false }
+        release { isMinifyEnabled = true; isShrinkResources = true; signingConfig = signingConfigs.getByName("debug") }
+        // CI builds debug: make it release-fast (R8, non-debuggable) — debuggable Compose is the lag.
+        debug { isMinifyEnabled = true; isShrinkResources = true; isDebuggable = false }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildFeatures { compose = true }

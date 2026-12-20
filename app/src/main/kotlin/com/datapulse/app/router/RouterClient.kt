@@ -68,6 +68,7 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
             setRequestProperty("User-Agent", "Mozilla/5.0")
             setRequestProperty("X-Requested-With", "XMLHttpRequest")
             setRequestProperty("Accept", "application/json, text/javascript, */*")
+            setRequestProperty("Connection", "keep-alive")
             if (cookie.isNotEmpty()) setRequestProperty("Cookie", cookie)
             if (body != null) {
                 requestMethod = "POST"; doOutput = true
@@ -89,7 +90,7 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
         lastSnippet = text.replace(WS, " ")
             .replace(Regex(""""(csrf_param|csrf_token|Password|WpaPreSharedKey)"\s*:\s*"[^"]*""""), "\"$1\":\"[redacted]\"")
             .take(120)
-        conn.disconnect()
+        // No disconnect(): keep-alive socket reuse avoids a TLS handshake per request (main lag).
         return text.trim().removePrefix("while(1);").removePrefix("while (1)\n    ;")
             .trim().removePrefix("/*").removeSuffix("*/").trim()
     }
@@ -112,6 +113,8 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
         var wifiCache: WifiSettings? = null
         var wifiCacheAt: Long = 0
         var wifiFailAt: Long = 0
+        var infoCache: JSONObject? = null
+        var infoAt: Long = 0
         val pool: java.util.concurrent.ExecutorService =
             java.util.concurrent.Executors.newFixedThreadPool(5)
         val cachedFactory: SSLSocketFactory by lazy {
@@ -183,7 +186,7 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
     private fun fetchData(): Dashboard {
         // Parallel reads: sequential round-trips made login feel hung.
         val fDsl = pool.submit<JSONObject?> { runCatching { JSONObject(request("/api/ntwk/dslinfo")) }.getOrNull() }
-        val fInfo = pool.submit<JSONObject?> { runCatching { JSONObject(request("/api/system/deviceinfo")) }.getOrNull() }
+        val fInfo = pool.submit<JSONObject?> { if (System.currentTimeMillis()-infoAt<60_000) infoCache else runCatching { JSONObject(request("/api/system/deviceinfo")) }.getOrNull().also{ if(it!=null){infoCache=it;infoAt=System.currentTimeMillis()} } }
         val fDev = pool.submit<List<Device>> { parseDevices(runCatching { request("/api/system/HostInfo") }.getOrNull()) }
         val fWifi = pool.submit<WifiSettings?> { fetchWifi() }
         val fCounter = pool.submit<Pair<Long, Long>?> { fetchCounter() }

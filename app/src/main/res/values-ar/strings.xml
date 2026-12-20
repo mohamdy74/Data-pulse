@@ -80,4 +80,15 @@
     <string name="enable_alerts">تفعيل التنبيهات</string>
     <string name="guide_wifi">إعدادات الواي فاي بتغير الراوتر الحقيقي: الاسم والباسورد والقناة والقوة والوضع والإخفاء وأقصى أجهزة. كل تغيير بيتأكد الأول وبيتتحقق منه بالقراءة الراجعة.</string>
     <string name="guide_notif">إذن الإشعارات بيطلب بس لما جهاز جديد يدخل وتدوس تفعيل التنبيهات — عمره ما بيطلب أول ما تفتح التطبيق.</string>
+    <string name="tab_home">الرئيسية</string>
+    <string name="tab_devices">الأجهزة</string>
+    <string name="tab_usage">الاستهلاك</string>
+    <string name="tab_settings">الإعدادات</string>
+    <string name="router_connected">الراوتر متصل</string>
+    <string name="home_router">راوتر البيت</string>
+    <string name="line_speed_now">سرعة الخط الآن</string>
+    <string name="live_hint">بتتقاس لحظياً على موبايلك</string>
+    <string name="devices_online">%1$d متصل</string>
+    <string name="appearance">المظهر</string>
+    <string name="toggle_theme">تبديل فاتح / داكن</string>
 </resources>

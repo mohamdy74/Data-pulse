@@ -73,14 +73,17 @@ fun PrettyDropdown(label: String, sub: String, hintInside: String, value: String
             }
             DropdownMenu(expanded = open, onDismissRequest = { open = false },
                 containerColor = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.fillMaxWidth(0.82f)) {
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth(0.86f).heightIn(max = 360.dp)) {
                 options.forEach { opt ->
                     DropdownMenuItem(
                         text = { Text(opt, fontSize = 16.sp,
                             fontWeight = if (opt == value) FontWeight.Bold else FontWeight.Normal,
                             color = if (opt == value) WifiBlue
                                     else MaterialTheme.colorScheme.onSurface) },
-                        onClick = { onPick(opt); open = false })
+                        onClick = { onPick(opt); open = false },
+                        modifier = Modifier.heightIn(min = 52.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp))
                 }
             }
         }
@@ -109,7 +112,7 @@ fun PrettyField(label: String, value: String, onChange: (String) -> Unit,
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         FieldLabel(label)
-        Row(Modifier.fillMaxWidth().height(42.dp)
+        Row(Modifier.fillMaxWidth().height(48.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .padding(horizontal = 18.dp),

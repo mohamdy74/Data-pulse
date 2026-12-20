@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,6 +26,11 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Settings
+import android.net.TrafficStats
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -102,6 +108,7 @@ fun DataPulseApp() {
     var newDevices by remember { mutableStateOf<List<Device>>(emptyList()) }
     var showAbout by remember { mutableStateOf(false) }
     var showWifi by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf(0) }
     var wifiMsg by remember { mutableStateOf<String?>(null) }
     var wifiBusy by remember { mutableStateOf(false) }
     val notifPerm = rememberLauncherForActivityResult(
@@ -142,7 +149,7 @@ fun DataPulseApp() {
             }
             loading = false
             when (result) {
-                is RouterResult.Ok -> dashboard = result.dashboard
+                is RouterResult.Ok -> if (dashboard != result.dashboard) dashboard = result.dashboard
                 is RouterResult.Fail -> if (dashboard == null) error = result
             }
         }
@@ -158,6 +165,23 @@ fun DataPulseApp() {
     LaunchedEffect(Unit) { connectSaved() }
     LaunchedEffect(dashboard != null) {
         if (dashboard != null) while (true) { delay(3000); connectSaved() }
+    }
+    // Live speed fallback: phone TrafficStats every 1s (cheap, local) when
+    // router counter is not reported — live speed always works.
+    LaunchedEffect(dashboard != null) {
+        if (dashboard == null) return@LaunchedEffect
+        var prx = TrafficStats.getTotalRxBytes(); var ptx = TrafficStats.getTotalTxBytes()
+        var pt = System.currentTimeMillis()
+        while (true) { delay(1000)
+            val rx = TrafficStats.getTotalRxBytes(); val tx = TrafficStats.getTotalTxBytes()
+            val now = System.currentTimeMillis(); val sec = (now - pt) / 1000.0
+            if (sec > 0.5 && rx >= prx && tx >= ptx) {
+                val d = ((rx - prx) * 8.0 / sec) / 1e6; val u = ((tx - ptx) * 8.0 / sec) / 1e6
+                if (liveDown == null || kotlin.math.abs((liveDown ?: 0.0) - d) > 0.05) liveDown = d
+                if (liveUp == null || kotlin.math.abs((liveUp ?: 0.0) - u) > 0.05) liveUp = u
+            }
+            prx = rx; ptx = tx; pt = now
+        }
     }
 
     DataPulseTheme(darkTheme = dark) {
@@ -184,8 +208,42 @@ fun DataPulseApp() {
                 val d = dashboard
                 if (d == null) {
                     LoginCard(store, loading, error) { ip, u, p -> connect(ip, u, p, save = true) }
+                } else if (tab == 2 && d.wifi != null) {
+                    Box(Modifier.weight(1f)) {
+                        WifiSettingsScreen(initial = d.wifi, busy = wifiBusy, message = wifiMsg,
+                            onBack = { tab = 0; wifiMsg = null },
+                            onApply = { want, newPass ->
+                                wifiBusy = true; wifiMsg = null
+                                scope.launch {
+                                    val err = withContext(Dispatchers.IO) {
+                                        val saved = store.password()
+                                        if (saved == null || client == null) "login required"
+                                        else client!!.applyWifi(store.user(), saved, want, newPass)
+                                    }
+                                    wifiBusy = false; wifiMsg = err ?: "OK"
+                                    if (err == null) connectSaved()
+                                }
+                            })
+                    }
+                } else if (tab == 4) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Text(stringResource(R.string.appearance), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                Button(onClick = { darkTheme = !dark }, modifier = Modifier.fillMaxWidth().height(48.dp),
+                                    shape = RoundedCornerShape(50), colors = ButtonDefaults.buttonColors(containerColor = WifiBlue)) {
+                                    Text(stringResource(R.string.toggle_theme), fontWeight = FontWeight.Bold) }
+                                OutlinedButton(onClick = { showAbout = true }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(50)) {
+                                    Text(stringResource(R.string.about)) }
+                                OutlinedButton(onClick = { scope.launch(Dispatchers.IO) { store.clear() }; dashboard = null; tab = 0 },
+                                    modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(50)) {
+                                    Text(stringResource(R.string.logout)) }
+                            }
+                        }
+                    }
                 } else {
-                    DashboardView(d, customNames, homeUsage, phoneUsage, liveDown, liveUp, newDevices,
+                    Box(Modifier.weight(1f)) {
+                    DashboardView(d, customNames, homeUsage, phoneUsage, liveDown, liveUp, newDevices, tab,
                         onDismissNew = { newDevices = emptyList() },
                         onGrantUsage = {
                             context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
@@ -193,13 +251,15 @@ fun DataPulseApp() {
                         onRename = { mac, name ->
                             deviceNames.set(mac, name); customNames = deviceNames.all()
                         },
-                        onWifiSettings = { showWifi = true },
+                        onWifiSettings = { tab = 2 },
                         onEnableAlerts = {
                             if (android.os.Build.VERSION.SDK_INT >= 33)
                                 notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                         },
                         onLogout = { scope.launch(Dispatchers.IO) { store.clear() }; dashboard = null })
+                    }
                 }
+                if (dashboard != null) BottomBar(tab) { tab = it }
             }
         }
         if (showWifi && dashboard?.wifi != null) {
@@ -300,7 +360,7 @@ private fun LoginCard(store: SecureStore, loading: Boolean, error: RouterResult.
 @Composable
 private fun DashboardView(d: Dashboard, customNames: Map<String, String>,
                           homeUsage: UsagePair?, phoneUsage: Pair<UsagePair, UsagePair>?,
-                          liveDown: Double?, liveUp: Double?, newDevices: List<Device>,
+                          liveDown: Double?, liveUp: Double?, newDevices: List<Device>, tab: Int = 0,
                           onDismissNew: () -> Unit, onGrantUsage: () -> Unit,
                           onRename: (String, String) -> Unit, onWifiSettings: () -> Unit,
                           onEnableAlerts: () -> Unit, onLogout: () -> Unit) {
@@ -327,11 +387,12 @@ private fun DashboardView(d: Dashboard, customNames: Map<String, String>,
                 }
             }
         }
-        item(key = "live", contentType = "live") {
+        if (tab != 1) item(key = "live", contentType = "live") {
             Card(shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(stringResource(R.string.live_speed), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(stringResource(R.string.live_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         SpeedBox(Modifier.weight(1f), stringResource(R.string.download), liveDown, WifiBlue)
                         SpeedBox(Modifier.weight(1f), stringResource(R.string.upload), liveUp, DataGreen)
@@ -339,7 +400,7 @@ private fun DashboardView(d: Dashboard, customNames: Map<String, String>,
                 }
             }
         }
-        item(key = "dsl", contentType = "dsl") {
+        if (tab == 0) item(key = "dsl", contentType = "dsl") {
             Card(shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -356,7 +417,7 @@ private fun DashboardView(d: Dashboard, customNames: Map<String, String>,
                 }
             }
         }
-        item {
+        if (tab == 0) item {
             Card(shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -376,19 +437,19 @@ private fun DashboardView(d: Dashboard, customNames: Map<String, String>,
                 }
             }
         }
-        item(key = "usage", contentType = "usage") {
+        if (tab != 1) item(key = "usage", contentType = "usage") {
             UsageCard(homeUsage, phoneUsage, onGrantUsage)
         }
-        item {
+        if (tab == 1) item {
             Text("${stringResource(R.string.devices)} · $online/${d.devices.size}",
                 fontWeight = FontWeight.Bold, fontSize = 18.sp)
         }
-        if (d.devices.isEmpty()) item { Text(stringResource(R.string.no_devices)) }
-        items(d.devices, key = { it.mac.ifBlank { it.ip + it.name } },
+        if (tab == 1 && d.devices.isEmpty()) item { Text(stringResource(R.string.no_devices)) }
+        if (tab == 1) items(d.devices, key = { it.mac.ifBlank { it.ip + it.name } },
               contentType = { "device" }) { dev ->
             DeviceCard(dev, customNames[dev.mac.uppercase()]) { renaming = dev }
         }
-        item {
+        if (tab == 1) item {
             OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.logout))
             }
@@ -529,3 +590,42 @@ private fun formatBytes(bytes: Long): String = when {
     bytes >= 1_000 -> "%.0f KB".format(bytes / 1e3)
     else -> "$bytes B"
 }
+
+@Composable
+private fun BottomBar(tab: Int, onTab: (Int) -> Unit) {
+    val items = listOf(
+        Icons.Filled.Home to R.string.tab_home,
+        Icons.Filled.Devices to R.string.tab_devices,
+        Icons.Filled.Wifi to R.string.wifi,
+        Icons.Filled.BarChart to R.string.tab_usage,
+        Icons.Filled.Settings to R.string.tab_settings)
+    Spacer(Modifier.height(12.dp))
+    Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 6.dp, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+            Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            items.forEachIndexed { i, (icon, label) ->
+                val sel = tab == i
+                Column(horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
+                        .clickableNoRipple { onTab(i) }.padding(vertical = 4.dp)) {
+                    Box(Modifier.size(34.dp).clip(CircleShape)
+                            .background(if (sel) WifiBlue else Color.Transparent),
+                        contentAlignment = Alignment.Center) {
+                        Icon(icon, stringResource(label), modifier = Modifier.size(20.dp),
+                            tint = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(stringResource(label), fontSize = 12.sp, maxLines = 1, softWrap = false,
+                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                        color = if (sel) WifiBlue else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+@Composable
+private fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier =
+    this.then(androidx.compose.foundation.clickable(
+        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+        indication = null, onClick = onClick))
