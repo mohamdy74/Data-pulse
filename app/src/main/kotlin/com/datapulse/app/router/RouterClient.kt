@@ -126,7 +126,7 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
                 if (loginPath.isNotBlank()) add(scheme to loginPath)
                 for (sch in listOf("https", "http"))
                     for (path in listOf("/", "/html/index.html", "/index.html"))
-                        if (sch to path !in this) add(sch to path)
+                        if ((sch to path) !in this) add(sch to path)
             }
             for ((sch, path) in attempts) {
                 scheme = sch; cookie = ""
