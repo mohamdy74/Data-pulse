@@ -626,6 +626,6 @@ private fun BottomBar(tab: Int, onTab: (Int) -> Unit) {
 }
 @Composable
 private fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier =
-    this.then(androidx.compose.foundation.clickable(
+    this.clickable(
         interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-        indication = null, onClick = onClick))
+        indication = null, onClick = onClick)
