@@ -41,12 +41,20 @@ sealed class RouterResult {
  */
 class RouterClient(private val ip: String, cachedEndpoint: String = "",
                    private val onEndpoint: (String) -> Unit = {}) {
-    private var cookie: String = ""
+    // Cookie jar keyed by name: appending Set-Cookie values sent stale
+    // SessionID first and the router rejected writes with errcode 900.
+    private val cookies = LinkedHashMap<String, String>()
+    private val cookie: String get() = synchronized(cookies) {
+        cookies.entries.joinToString("; ") { "${it.key}=${it.value}" } }
+    private fun clearCookies() = synchronized(cookies) { cookies.clear() }
+    private fun hasCookie() = synchronized(cookies) { cookies.isNotEmpty() }
     private var scheme = cachedEndpoint.substringBefore("://", "https")
     private var loginPath = cachedEndpoint.substringAfter("://", "").substringAfter("/", "")
         .let { if (it.isBlank()) "" else "/$it" }
-    private var lastStatus = 0
-    private var lastSnippet = ""
+    private val lastStatusTl = ThreadLocal.withInitial { 0 }
+    private val lastSnippetTl = ThreadLocal.withInitial { "" }
+    private var lastStatus: Int get() = lastStatusTl.get(); set(v) { lastStatusTl.set(v) }
+    private var lastSnippet: String get() = lastSnippetTl.get(); set(v) { lastSnippetTl.set(v) }
 
     private fun request(path: String, body: String? = null): String {
         val conn = (URL("$scheme://$ip$path").openConnection() as HttpURLConnection).apply {
@@ -56,8 +64,10 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
             }
             connectTimeout = 1500; readTimeout = 1500
             instanceFollowRedirects = true
-            setRequestProperty("Referer", "$scheme://$ip/")
+            setRequestProperty("Referer", "$scheme://$ip/html/advance.html")
             setRequestProperty("User-Agent", "Mozilla/5.0")
+            setRequestProperty("X-Requested-With", "XMLHttpRequest")
+            setRequestProperty("Accept", "application/json, text/javascript, */*")
             if (cookie.isNotEmpty()) setRequestProperty("Cookie", cookie)
             if (body != null) {
                 requestMethod = "POST"; doOutput = true
@@ -67,12 +77,18 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
         if (body != null) conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
         conn.headerFields["Set-Cookie"]?.forEach { sc ->
             val pair = sc.substringBefore(";")
-            if (pair.contains("=")) cookie = if (cookie.isEmpty()) pair else "$cookie; $pair"
+            val name = pair.substringBefore("=").trim()
+            val value = pair.substringAfter("=", "")
+            if (name.isNotEmpty()) synchronized(cookies) {
+                if (value.isEmpty()) cookies.remove(name) else cookies[name] = value }
         }
         val text = try { conn.inputStream.bufferedReader().readText() }
         catch (e: Exception) { conn.errorStream?.bufferedReader()?.readText() ?: throw e }
         lastStatus = conn.responseCode
-        lastSnippet = text.replace(WS, " ").take(120)
+        // Never surface CSRF tokens or passwords in error UI.
+        lastSnippet = text.replace(WS, " ")
+            .replace(Regex(""""(csrf_param|csrf_token|Password|WpaPreSharedKey)"\s*:\s*"[^"]*""""), "\"$1\":\"[redacted]\"")
+            .take(120)
         conn.disconnect()
         return text.trim().removePrefix("while(1);").removePrefix("while (1)\n    ;")
             .trim().removePrefix("/*").removeSuffix("*/").trim()
@@ -119,11 +135,11 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
 
     fun fetch(user: String, password: String): RouterResult {
         // Reuse session for 3s auto-refresh; full login only when it expires.
-        if (cookie.isNotEmpty()) {
+        if (hasCookie()) {
             val cached = runCatching { fetchData() }.getOrNull()
             if (cached != null && (cached.dslStatus != null || cached.devices.isNotEmpty()))
                 return RouterResult.Ok(cached)
-            cookie = ""
+            clearCookies()
         }
         return try {
             var param: String? = null; var token: String? = null; var detail = "no reply"
@@ -134,7 +150,7 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
                         if ((sch to path) !in this) add(sch to path)
             }
             for ((sch, path) in attempts) {
-                scheme = sch; cookie = ""
+                scheme = sch; clearCookies()
                 val page = runCatching { request(path) }.getOrNull() ?: continue
                 detail = "$sch$path HTTP $lastStatus: $lastSnippet"
                 param = csrf(page, "csrf_param"); token = csrf(page, "csrf_token")
@@ -397,19 +413,31 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
             val present = keys.mapNotNull { lower[it.lowercase()] }
             (present.ifEmpty { if (fallback.isBlank()) emptyList() else listOf(fallback) }).forEach { k ->
                 val orig = data.opt(k)
-                data.put(k, if (orig is Number && value is String)
-                    value.filter { it.isDigit() }.toLongOrNull() ?: value else value)
+                data.put(k, when {
+                    orig is Boolean && value is String -> value in listOf("1", "true", "True")
+                    orig is Number && value is String ->
+                        value.filter { it.isDigit() }.toLongOrNull() ?: value
+                    else -> value
+                })
             }
         }
-        setAll(SSID_KEYS, want.ssid, "WifiSsid")
-        setAll(CH_KEYS, if (want.channel == "Auto") "0" else want.channel, "WifiChannel")
-        setAll(AUTOCH_KEYS, if (want.channel == "Auto") "1" else "0", "")
-        val rawMode = pickCI(data, MODE_KEYS) ?: ""
-        setAll(MODE_KEYS, if ("802" in rawMode) want.mode else want.mode.removePrefix("802.11"), "WifiStandard")
-        setAll(POWER_KEYS, want.power.filter { it.isDigit() }, "")
-        setAll(HIDE_KEYS, if (want.hideSsid) "1" else "0", "")
-        setAll(BCAST_KEYS, if (want.hideSsid) "0" else "1", "")
-        setAll(MAX_KEYS, want.maxClients.toString(), "")
+        // Diff-only write: touching unchanged fields (power/max/hide aliases
+        // with guessed formats) made the router reject the whole POST (900).
+        if (want.ssid != current.ssid) setAll(SSID_KEYS, want.ssid, "WifiSsid")
+        if (want.channel != current.channel) {
+            setAll(CH_KEYS, if (want.channel == "Auto") "0" else want.channel, "WifiChannel")
+            setAll(AUTOCH_KEYS, if (want.channel == "Auto") "1" else "0", "")
+        }
+        if (want.mode != current.mode) {
+            val rawMode = pickCI(data, MODE_KEYS) ?: ""
+            setAll(MODE_KEYS, if ("802" in rawMode) want.mode else want.mode.removePrefix("802.11"), "WifiStandard")
+        }
+        if (want.power != current.power) setAll(POWER_KEYS, want.power.filter { it.isDigit() }, "")
+        if (want.hideSsid != current.hideSsid) {
+            setAll(HIDE_KEYS, if (want.hideSsid) "1" else "0", "")
+            setAll(BCAST_KEYS, if (want.hideSsid) "0" else "1", "")
+        }
+        if (want.maxClients != current.maxClients) setAll(MAX_KEYS, want.maxClients.toString(), "")
         if (newPassword.isNotBlank())
             setAll(listOf("WpaPreSharedKey","WpaPsk","WPAPSK","WifiPassword","Password","Key","Psk"),
                 newPassword, "WpaPreSharedKey")
@@ -425,15 +453,22 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
         val targets = listOf(current.endpoint, "/api/ntwk/WlanBasic")
             .filter { it.isNotBlank() }.distinct()
         var detail = "no write reply"
+        var chainedCsrf: Pair<String, String>? = null
         for (target in targets) for (payload in payloads) {
-            val (param, token) = freshCsrf() ?: return "csrf not found"
+            // Router rotates CSRF in every POST reply; chain that pair into
+            // the next attempt instead of reusing a stale page token.
+            val (param, token) = chainedCsrf ?: freshCsrf() ?: return "csrf not found"
+            chainedCsrf = null
             val body = JSONObject().apply {
                 put("csrf", JSONObject().put("csrf_param", param).put("csrf_token", token))
                 put("data", payload)
             }.toString()
             val reply = runCatching { request(target, body) }.getOrNull() ?: continue
             val err = runCatching { JSONObject(reply).optString("errorCategory") }.getOrNull()
-            detail = "$target ${if (payload is JSONArray) "array" else "object"} HTTP $lastStatus err=$err: $lastSnippet"
+            val errCode = Regex(""""errcode"\s*:\s*(\d+)""").find(reply)?.groupValues?.get(1)
+            csrf(reply, "csrf_param")?.let { p -> csrf(reply, "csrf_token")?.let { t -> chainedCsrf = p to t } }
+            detail = "$target ${if (payload is JSONArray) "array" else "object"} HTTP $lastStatus" +
+                (errCode?.let { " errcode=$it" } ?: "") + (err?.takeIf { it.isNotBlank() }?.let { " $it" } ?: "")
             if (err == "ok" || lastStatus in 200..204) {
                 Thread.sleep(2500); wifiCache = null; wifiFailAt = 0
                 val back = fetchWifi() ?: return "applied, read-back unavailable ($detail)"

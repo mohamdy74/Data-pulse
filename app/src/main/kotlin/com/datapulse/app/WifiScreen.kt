@@ -64,13 +64,12 @@ fun PrettyDropdown(label: String, sub: String, hintInside: String, value: String
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(value, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                Row(verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(hintInside, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.5.sp, maxLines = 1)
-                    Icon(Icons.Filled.KeyboardArrowDown, null, tint = WifiBlue,
-                        modifier = Modifier.size(22.dp))
-                }
+                Text(hintInside, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.5.sp, maxLines = 1,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+                Icon(Icons.Filled.KeyboardArrowDown, null, tint = WifiBlue,
+                    modifier = Modifier.size(22.dp))
             }
             DropdownMenu(expanded = open, onDismissRequest = { open = false },
                 containerColor = MaterialTheme.colorScheme.surface,
@@ -148,8 +147,8 @@ fun PrettyField(label: String, value: String, onChange: (String) -> Unit,
 private fun SectionCard(content: @Composable ColumnScope.() -> Unit) {
     Card(shape = RoundedCornerShape(22.dp), elevation = CardDefaults.cardElevation(0.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 19.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp), content = content)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
     }
 }
 
