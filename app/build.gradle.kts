@@ -7,8 +7,7 @@ plugins {
 val ksB64 = file("debug.keystore.b64")
 val ksFile = java.io.File(System.getProperty("user.home"), ".android/debug.keystore")
 if (ksB64.exists()) { ksFile.parentFile.mkdirs()
-    ksFile.writeBytes(java.util.Base64.getMimeDecoder()
-        .decode(ksB64.readText().replace(Regex("\\s"), "")))
+    ksFile.writeBytes(java.util.Base64.getMimeDecoder().decode(ksB64.readBytes()))
 }
 android {
     namespace = "com.datapulse.app"
