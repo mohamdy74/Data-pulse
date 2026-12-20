@@ -718,7 +718,6 @@ private fun ConnectingSkeleton() {
 }
 
 @Composable
-@Composable
 private fun HelpTipButton(titleRes: Int, bodyRes: Int) {
     var open by remember { mutableStateOf(false) }
     IconButton(
@@ -793,6 +792,7 @@ private fun SettingsGroupHeader(titleRes: Int) {
     }
 }
 
+@Composable
 private fun SettingsTab(
     themeMode: String,
     dynamicColor: Boolean,
