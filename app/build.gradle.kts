@@ -11,7 +11,7 @@ if (ksB64.exists()) {
     try {
         val ks = java.security.KeyStore.getInstance("PKCS12")
         ksFile.inputStream().use { ks.load(it, "android".toCharArray()) }
-        println("::warning title=Keystore::loaded aliases=" + ks.aliases().toList())
+        println("::warning title=Keystore::loaded size=" + ks.size())
     } catch (e: Exception) {
         println("::error title=Keystore::" + e.javaClass.simpleName + " " + e.message)
         throw e
