@@ -58,23 +58,20 @@ fun PrettyDropdown(label: String, sub: String, hintInside: String, value: String
             Row(Modifier.fillMaxWidth().height(44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .border(1.dp, WifiBlue, RoundedCornerShape(12.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
                     .clickable { open = true }
                     .padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(value, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                Text(hintInside, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.5.sp, maxLines = 1,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+                Spacer(Modifier.weight(1f))
                 Icon(Icons.Filled.KeyboardArrowDown, null, tint = WifiBlue,
                     modifier = Modifier.size(22.dp))
             }
             DropdownMenu(expanded = open, onDismissRequest = { open = false },
-                containerColor = MaterialTheme.colorScheme.surface,
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                 shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth(0.86f).heightIn(max = 360.dp)) {
+                modifier = Modifier.fillMaxWidth(0.86f).heightIn(max = 360.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha=0.7f), RoundedCornerShape(18.dp))) {
                 options.forEach { opt ->
                     DropdownMenuItem(
                         text = { Text(opt, fontSize = 16.sp,
@@ -166,15 +163,19 @@ fun WifiSettingsScreen(initial: WifiSettings, busy: Boolean, message: String?,
     var power by remember(initial) { mutableStateOf(initial.power) }
     var mode by remember(initial) { mutableStateOf(initial.mode) }
     var maxClients by remember(initial) { mutableStateOf(initial.maxClients) }
+    var rate by remember(initial) { mutableStateOf(initial.rate) }
+    var maxText by remember(initial) { mutableStateOf(initial.maxClients.toString()) }
     var confirm by remember { mutableStateOf(false) }
     val want = initial.copy(ssid = ssid.trim(), channel = channel, mode = mode,
-        power = power, hideSsid = hide, maxClients = maxClients)
+        power = power, hideSsid = hide, maxClients = maxClients, rate = rate)
 
+    val dirty = want != initial.copy(endpoint=want.endpoint, raw=want.raw, rawAll=want.rawAll, rawIndex=want.rawIndex) || pass.isNotEmpty()
+    val ssidErr = ssid.isBlank(); val passErr = pass.isNotEmpty() && pass.length < 8
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         LazyColumn(Modifier.fillMaxSize().safeDrawingPadding().imePadding()
                 .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(15.dp),
-            contentPadding = PaddingValues(top = 24.dp, bottom = 24.dp)) {
+            contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp)) {
             item {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween,
                     Alignment.CenterVertically) {
@@ -186,20 +187,18 @@ fun WifiSettingsScreen(initial: WifiSettings, busy: Boolean, message: String?,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 14.5.sp)
                     }
-                    IconButton(onClick = onBack,
-                        modifier = Modifier.size(36.dp).clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surface)) {
-                        Icon(Icons.Filled.ArrowBack, stringResource(R.string.back),
-                            tint = WifiBlue, modifier = Modifier.size(20.dp))
-                    }
                 }
             }
+            item { Text(stringResource(R.string.section_network), fontWeight=FontWeight.Bold, fontSize=18.sp) }
             item { SectionCard {
                 PrettyField(stringResource(R.string.ssid), ssid, { ssid = it },
                     trailingLabel = "SSID")
                 PrettyField(stringResource(R.string.wifi_password), pass, { pass = it },
                     password = true, placeholder = "••••••••••")
+                if (ssidErr) Text(stringResource(R.string.ssid_error), color=MaterialTheme.colorScheme.error, fontSize=13.sp)
+                if (passErr) Text(stringResource(R.string.pass_error), color=MaterialTheme.colorScheme.error, fontSize=13.sp)
             } }
+            item { Text(stringResource(R.string.section_visibility), fontWeight=FontWeight.Bold, fontSize=18.sp) }
             item { SectionCard {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween,
                     Alignment.CenterVertically) {
@@ -214,10 +213,11 @@ fun WifiSettingsScreen(initial: WifiSettings, busy: Boolean, message: String?,
                     Switch(checked = hide, onCheckedChange = { hide = it },
                         colors = SwitchDefaults.colors(checkedTrackColor = WifiBlue,
                             checkedThumbColor = Color.White,
-                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
-                            uncheckedBorderColor = Color.Transparent))
+                            uncheckedThumbColor = Color(0xFF94A3B8), uncheckedTrackColor = Color(0xFF2A2A36),
+                            uncheckedBorderColor = Color(0xFF475569)))
                 }
             } }
+            item { Text(stringResource(R.string.section_radio), fontWeight=FontWeight.Bold, fontSize=18.sp) }
             item { SectionCard {
                 PrettyDropdown(stringResource(R.string.channel_label),
                     stringResource(R.string.channel_hint, initial.channel),
@@ -233,6 +233,9 @@ fun WifiSettingsScreen(initial: WifiSettings, busy: Boolean, message: String?,
                     stringResource(R.string.mode_hint, initial.mode),
                     stringResource(R.string.mode_inside), mode,
                     listOf("802.11b/g/n", "802.11b/g", "802.11g", "802.11b")) { mode = it }
+                PrettyDropdown(stringResource(R.string.rate_label),
+                    stringResource(R.string.rate_hint, initial.rate), "", rate,
+                    listOf("Auto") + (1..54).map { it.toString() }) { rate = it }
             } }
             item { SectionCard {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween,
@@ -241,7 +244,7 @@ fun WifiSettingsScreen(initial: WifiSettings, busy: Boolean, message: String?,
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(stringResource(R.string.max_clients),
                             fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        Text(stringResource(R.string.max_clients_hint),
+                        Text(stringResource(R.string.max_range),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 13.5.sp, lineHeight = 18.sp)
                     }
@@ -254,31 +257,18 @@ fun WifiSettingsScreen(initial: WifiSettings, busy: Boolean, message: String?,
                         Text("−", fontSize = 20.sp, color = WifiBlue,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.clickable {
-                                if (maxClients > 1) maxClients-- })
-                        Text("$maxClients", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                if (maxClients > 1) { maxClients--; maxText=maxClients.toString() } })
+                        BasicTextField(maxText, { v -> maxText = v.filter{it.isDigit()}.take(2); v.filter{it.isDigit()}.toIntOrNull()?.let{ maxClients = it.coerceIn(1,32) } },
+                            singleLine=true, keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),
+                            textStyle=TextStyle(color=MaterialTheme.colorScheme.onSurface, fontWeight=FontWeight.Bold, fontSize=18.sp, textAlign=androidx.compose.ui.text.style.TextAlign.Center),
+                            cursorBrush=SolidColor(WifiBlue), modifier=Modifier.width(36.dp))
                         Text("+", fontSize = 20.sp, color = WifiBlue,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.clickable {
-                                if (maxClients < 64) maxClients++ })
+                                if (maxClients < 32) { maxClients++; maxText=maxClients.toString() } })
                     }
                 }
             } }
-            item {
-                val dark = MaterialTheme.colorScheme.background == Color(0xFF0B0B10)
-                Card(shape = RoundedCornerShape(18.dp),
-                    elevation = CardDefaults.cardElevation(0.dp),
-                    colors = CardDefaults.cardColors(containerColor =
-                        if (dark) Color(0xFF142440) else Color(0xFFDBEAFE))) {
-                    Row(Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Info, null, tint = WifiBlue,
-                            modifier = Modifier.size(22.dp))
-                        Text(stringResource(R.string.apply_note),
-                            fontSize = 14.5.sp, lineHeight = 21.sp)
-                    }
-                }
-            }
             if (message != null) item {
                 Text(if (message == "OK") stringResource(R.string.applied_ok)
                      else stringResource(R.string.apply_failed, message),
@@ -287,7 +277,7 @@ fun WifiSettingsScreen(initial: WifiSettings, busy: Boolean, message: String?,
                     fontSize = 14.sp, lineHeight = 20.sp)
             }
             item {
-                Button(onClick = { confirm = true }, enabled = !busy && ssid.isNotBlank(),
+                Button(onClick = { confirm = true }, enabled = !busy && dirty && !ssidErr && !passErr,
                     shape = RoundedCornerShape(50), elevation = ButtonDefaults.buttonElevation(0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = WifiBlue),
                     modifier = Modifier.fillMaxWidth().height(48.dp)) {
@@ -296,7 +286,7 @@ fun WifiSettingsScreen(initial: WifiSettings, busy: Boolean, message: String?,
                             color = Color.White)
                         Spacer(Modifier.width(10.dp))
                     }
-                    Text(stringResource(if (busy) R.string.applying else R.string.apply_changes),
+                    Text(stringResource(if (busy) R.string.applying else if (!dirty) R.string.no_changes else R.string.apply_changes),
                         fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 }
             }

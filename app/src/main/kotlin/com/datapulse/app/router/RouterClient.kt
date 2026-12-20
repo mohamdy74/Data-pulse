@@ -23,7 +23,7 @@ data class Dashboard(
 )
 data class WifiSettings(
     val ssid: String = "", val channel: String = "Auto", val mode: String = "802.11b/g/n",
-    val power: String = "100%", val hideSsid: Boolean = false, val maxClients: Int = 32,
+    val power: String = "100%", val hideSsid: Boolean = false, val maxClients: Int = 32, val rate: String = "Auto",
     val endpoint: String = "", val raw: String = "", val rawAll: String = "", val rawIndex: Int = 0,
 )
 sealed class RouterResult {
@@ -313,6 +313,7 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
     private val POWER_KEYS = listOf("WifiTxPower","TxPower","TransmitPower","WifiPower","Power","WlanPower","txpower")
     private val HIDE_KEYS = listOf("WifiHide","HideSSID","SSIDHide","Hidden","HideSsid","WifiHideSsid","WifiHidden")
     private val BCAST_KEYS = listOf("BroadcastSSID","WifiBroadcast","SSIDBroadcast","Broadcast")
+    private val RATE_KEYS = listOf("WifiRate","Rate","WlanRate","TxRate","WifiTxRate","DataRate","rate")
     private val MAX_KEYS = listOf("WifiMaxClients","MaxClients","MaxStationNum","MaxUserNum","MaxAssoc","maxclients","WifiMaxAssoc","MaxStaNum")
 
     /**
@@ -371,6 +372,7 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
                         else -> false
                     },
                     maxClients = (pickCI(o, MAX_KEYS) ?: "32").filter { it.isDigit() }.toIntOrNull() ?: 32,
+                    rate = (pickCI(o, RATE_KEYS)?.filter { it.isDigit() || it=='.' }?.takeIf { it.isNotBlank() && it != "0" } ?: "Auto"),
                     endpoint = path, raw = o.toString(), rawAll = raw, rawIndex = idx,
                 )
             }
@@ -441,6 +443,7 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
             setAll(BCAST_KEYS, if (want.hideSsid) "0" else "1", "")
         }
         if (want.maxClients != current.maxClients) setAll(MAX_KEYS, want.maxClients.toString(), "")
+        if (want.rate != current.rate) setAll(RATE_KEYS, if (want.rate=="Auto") "0" else want.rate, "")
         if (newPassword.isNotBlank())
             setAll(listOf("WpaPreSharedKey","WpaPsk","WPAPSK","WifiPassword","Password","Key","Psk"),
                 newPassword, "WpaPreSharedKey")
@@ -478,7 +481,7 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
                 val ok = back.ssid == want.ssid &&
                     (want.channel == "Auto" || back.channel == want.channel) &&
                     back.mode == want.mode && back.power == want.power &&
-                    back.hideSsid == want.hideSsid && back.maxClients == want.maxClients
+                    back.hideSsid == want.hideSsid && back.maxClients == want.maxClients && (want.rate=="Auto" || back.rate==want.rate || back.rate=="Auto")
                 if (ok) return null
                 detail = "read-back mismatch: ${back.ssid} ch=${back.channel} ${back.mode} ${back.power} hide=${back.hideSsid} max=${back.maxClients} via $detail"
             }
