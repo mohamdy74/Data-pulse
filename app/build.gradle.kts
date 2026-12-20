@@ -4,19 +4,7 @@ plugins {
 }
 // Decode the committed debug-only keystore so every CI build shares one
 // signature and updates install over the old app.
-val ksB64 = file("debug.keystore.b64")
 val ksFile = file("debug.keystore")
-if (ksB64.exists()) {
-    ksFile.writeBytes(java.util.Base64.getMimeDecoder().decode(ksB64.readBytes()))
-    try {
-        val ks = java.security.KeyStore.getInstance("PKCS12")
-        ksFile.inputStream().use { ks.load(it, "android".toCharArray()) }
-        println("::warning title=Keystore::loaded size=" + ks.size())
-    } catch (e: Exception) {
-        println("::error title=Keystore::" + e.javaClass.simpleName + " " + e.message)
-        throw e
-    }
-}
 android {
     namespace = "com.datapulse.app"
     compileSdk = 36
