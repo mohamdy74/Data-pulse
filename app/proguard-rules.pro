@@ -17,6 +17,32 @@
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
 
+# Room / WorkManager database: Room instantiates the generated *_Impl
+# (androidx.work.impl.WorkDatabase_Impl) via reflection with a no-arg
+# constructor. R8 full mode strips that constructor -> launch crash
+# NoSuchMethodException: WorkDatabase_Impl.<init> []. Keep name + ctor.
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+    *;
+}
+-keep class androidx.work.impl.WorkDatabase { *; }
+-keep class androidx.work.impl.WorkDatabase_Impl {
+    <init>();
+    *;
+}
+-keep class **_Impl {
+    <init>();
+}
+-keep @androidx.room.Database class * { *; }
+-keep class androidx.work.impl.** { *; }
+-dontwarn androidx.room.**
+
+# App Startup initializers are instantiated via reflection
+-keep class androidx.startup.** { *; }
+-keep class * implements androidx.startup.Initializer {
+    <init>();
+}
+
 # AppWidget BroadcastReceiver
 -keep class com.datapulse.app.widget.** { *; }
 
