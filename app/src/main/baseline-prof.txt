@@ -1,12 +1,7 @@
-# DataPulse Baseline Profile for AOT startup & 120Hz LazyColumn scroll performance
+# DataPulse Baseline Profile (valid ART HRF syntax — class rules + exact descriptors)
 Lcom/datapulse/app/MainActivity;
-Lcom/datapulse/app/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLcom/datapulse/app/MainActivity;->onCreate(Landroid/os/Bundle;)V
 Lcom/datapulse/app/MainActivityKt;
-HSPLcom/datapulse/app/MainActivityKt;->DataPulseApp(Lcom/datapulse/app/MainViewModel;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;I)V
-HSPLcom/datapulse/app/MainActivityKt;->DashboardView**
-HSPLcom/datapulse/app/MainActivityKt;->DeviceCard**
-HSPLcom/datapulse/app/MainActivityKt;->LiveSparkline**
-HSPLcom/datapulse/app/MainActivityKt;->BottomBar**
 Lcom/datapulse/app/MainViewModel;
 Lcom/datapulse/app/WifiScreenKt;
 Lcom/datapulse/app/router/RouterClient;
