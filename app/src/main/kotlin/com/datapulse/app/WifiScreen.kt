@@ -383,20 +383,18 @@ fun WifiSettingsScreen(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.width(98.dp).height(36.dp)
+                    modifier = Modifier.width(128.dp).height(48.dp)
                         .clip(RoundedCornerShape(50))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(horizontal = 12.dp)
                 ) {
-                    Text(
-                        "−",
-                        fontSize = 20.sp,
-                        color = WifiBlue,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(50)).clickable {
                             if (maxClients > 1) { maxClients--; maxText = maxClients.toString() }
                         }
-                    )
+                    ) {
+                        Text("−", fontSize = 22.sp, color = WifiBlue, fontWeight = FontWeight.Bold)
+                    }
                     BasicTextField(
                         value = maxText,
                         onValueChange = { v ->
@@ -415,15 +413,14 @@ fun WifiSettingsScreen(
                         cursorBrush = SolidColor(WifiBlue),
                         modifier = Modifier.width(36.dp)
                     )
-                    Text(
-                        "+",
-                        fontSize = 20.sp,
-                        color = WifiBlue,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(50)).clickable {
                             if (maxClients < 32) { maxClients++; maxText = maxClients.toString() }
                         }
-                    )
+                    ) {
+                        Text("+", fontSize = 22.sp, color = WifiBlue, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }

@@ -22,6 +22,8 @@ class SecureStore(context: Context) {
     @Volatile private var cachedUser: String? = null
     @Volatile private var cachedEndpoint: String? = null
     @Volatile private var cachedThemeMode: String? = null
+    @Volatile private var cachedDynamicColor: Boolean? = null
+    @Volatile private var cachedLanguage: String? = null
 
     private fun key(): SecretKey {
         cachedKey?.let { return it }
@@ -73,7 +75,6 @@ class SecureStore(context: Context) {
     }
 
     fun ip(): String = cachedIp ?: (prefs.getString("ip", "192.168.1.1") ?: "192.168.1.1").also { cachedIp = it }
-
     fun user(): String = cachedUser ?: (prefs.getString("user", "admin") ?: "admin").also { cachedUser = it }
 
     fun password(): String? {
@@ -87,7 +88,6 @@ class SecureStore(context: Context) {
     }
 
     fun endpoint(): String = cachedEndpoint ?: (prefs.getString("endpoint", "") ?: "").also { cachedEndpoint = it }
-
     fun saveEndpoint(e: String) {
         if (cachedEndpoint == e) return
         cachedEndpoint = e
@@ -95,11 +95,24 @@ class SecureStore(context: Context) {
     }
 
     fun themeMode(): String = cachedThemeMode ?: (appPrefs.getString("theme_mode", "system") ?: "system").also { cachedThemeMode = it }
-
     fun saveThemeMode(mode: String) {
         if (cachedThemeMode == mode) return
         cachedThemeMode = mode
         appPrefs.edit().putString("theme_mode", mode).apply()
+    }
+
+    fun dynamicColor(): Boolean = cachedDynamicColor ?: appPrefs.getBoolean("dynamic_color", false).also { cachedDynamicColor = it }
+    fun saveDynamicColor(enabled: Boolean) {
+        if (cachedDynamicColor == enabled) return
+        cachedDynamicColor = enabled
+        appPrefs.edit().putBoolean("dynamic_color", enabled).apply()
+    }
+
+    fun appLanguage(): String = cachedLanguage ?: (appPrefs.getString("app_lang", "system") ?: "system").also { cachedLanguage = it }
+    fun saveAppLanguage(lang: String) {
+        if (cachedLanguage == lang) return
+        cachedLanguage = lang
+        appPrefs.edit().putString("app_lang", lang).apply()
     }
 
     fun clear() {

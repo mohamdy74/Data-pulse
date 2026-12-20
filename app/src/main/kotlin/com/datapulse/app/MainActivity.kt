@@ -4,19 +4,35 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color as AndroidColor
 import android.net.TrafficStats
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -27,37 +43,41 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.datapulse.app.router.Dashboard
 import com.datapulse.app.router.Device
-import com.datapulse.app.router.DeviceNames
-import com.datapulse.app.router.HomeUsageStore
-import com.datapulse.app.router.NewDeviceAlert
-import com.datapulse.app.router.PhoneUsage
-import com.datapulse.app.router.RouterClient
+import com.datapulse.app.router.DeviceKind
+import com.datapulse.app.router.QuotaStats
 import com.datapulse.app.router.RouterResult
-import com.datapulse.app.router.SecureStore
 import com.datapulse.app.router.UsagePair
-import com.datapulse.app.router.WifiSettings
+import com.datapulse.app.router.classifyDevice
+import com.datapulse.app.ui.theme.DangerRed
 import com.datapulse.app.ui.theme.DataGreen
 import com.datapulse.app.ui.theme.DataPulseTheme
 import com.datapulse.app.ui.theme.DownloadSky
@@ -65,32 +85,28 @@ import com.datapulse.app.ui.theme.MobileTeal
 import com.datapulse.app.ui.theme.UploadViolet
 import com.datapulse.app.ui.theme.WarningAmber
 import com.datapulse.app.ui.theme.WifiBlue
-import kotlinx.coroutines.Dispatchers
+import com.datapulse.app.ui.theme.tabular
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.Locale
-import kotlin.math.abs
-
-private data class SpeedSample(val downMbps: Double? = null, val upMbps: Double? = null)
-
-private data class PollOutcome(
-    val result: RouterResult,
-    val client: RouterClient,
-    val clientIp: String,
-    val homeUsage: UsagePair?,
-    val phoneUsage: Pair<UsagePair, UsagePair>?,
-    val phoneUsageAt: Long?,
-    val speedSample: SpeedSample?,
-    val lastCounter: Triple<Long, Long, Long>?,
-    val freshDevices: List<Device>,
-)
-
-private val TABULAR_STYLE = TextStyle(fontFeatureSettings = "tnum")
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        val lang = newBase.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+            .getString("app_lang", "system") ?: "system"
+        if (lang == "ar" || lang == "en") {
+            val locale = Locale(lang)
+            Locale.setDefault(locale)
+            val cfg = Configuration(newBase.resources.configuration)
+            cfg.setLocale(locale)
+            cfg.setLayoutDirection(locale)
+            super.attachBaseContext(newBase.createConfigurationContext(cfg))
+        } else {
+            super.attachBaseContext(newBase)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Prefer highest refresh rate matching the current physical resolution.
@@ -109,55 +125,53 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        val vm = ViewModelProvider(this)[MainViewModel::class.java]
         enableEdgeToEdge()
-        setContent { DataPulseApp() }
+        setContent {
+            DataPulseApp(
+                vm = vm,
+                onThemeChanged = { dark ->
+                    val style = if (dark) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    }
+                    enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                },
+                onRecreateForLanguage = { recreate() },
+            )
+        }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DataPulseApp() {
+fun DataPulseApp(
+    vm: MainViewModel,
+    onThemeChanged: (Boolean) -> Unit,
+    onRecreateForLanguage: () -> Unit,
+) {
+    val state by vm.uiState.collectAsState()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
 
-    val store = remember { SecureStore(context) }
-    val deviceNames = remember { DeviceNames(context) }
-    val homeUsageStore = remember { HomeUsageStore(context) }
-    val newDeviceAlert = remember { NewDeviceAlert(context) }
-
-    var themeMode by remember { mutableStateOf("system") }
     val systemDark = isSystemInDarkTheme()
-    val dark = when (themeMode) {
+    val dark = when (state.themeMode) {
         "dark" -> true
         "light" -> false
         else -> systemDark
     }
+    DisposableEffect(dark) {
+        onThemeChanged(dark)
+        onDispose { }
+    }
 
-    var savedIp by remember { mutableStateOf("192.168.1.1") }
-    var savedUser by remember { mutableStateOf("admin") }
-    var dashboard by remember { mutableStateOf<Dashboard?>(null) }
-    var manualRefreshing by remember { mutableStateOf(false) }
-    var polling by remember { mutableStateOf(false) }
-    var pollFailed by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<RouterResult.Fail?>(null) }
-
-    var homeUsage by remember { mutableStateOf<UsagePair?>(null) }
-    var phoneUsage by remember { mutableStateOf<Pair<UsagePair, UsagePair>?>(null) }
-    var phoneUsageAt by remember { mutableStateOf(0L) }
-    var client by remember { mutableStateOf<RouterClient?>(null) }
-    var clientIp by remember { mutableStateOf("") }
-    var lastCounter by remember { mutableStateOf<Triple<Long, Long, Long>?>(null) }
-    var newDevices by remember { mutableStateOf<List<Device>>(emptyList()) }
-    var customNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-
-    // Isolated flow: 1s TrafficStats ticks recompose ONLY LiveThroughputCard, never the whole tree.
-    val speedFlow = remember { MutableStateFlow(SpeedSample()) }
-
-    var showAbout by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(0) }
-    var wifiMsg by remember { mutableStateOf<String?>(null) }
-    var wifiBusy by remember { mutableStateOf(false) }
+    var showAbout by remember { mutableStateOf(false) }
+    var showQuotaDialog by remember { mutableStateOf(false) }
 
     val homeListState = rememberLazyListState()
     val devicesListState = rememberLazyListState()
@@ -167,141 +181,23 @@ fun DataPulseApp() {
         ActivityResultContracts.RequestPermission()
     ) { }
 
-    fun applyOutcome(outcome: PollOutcome) {
-        client = outcome.client
-        clientIp = outcome.clientIp
-        when (val r = outcome.result) {
-            is RouterResult.Ok -> {
-                pollFailed = false
-                error = null
-                if (dashboard == null || !r.dashboard.sameDisplayData(dashboard)) {
-                    dashboard = r.dashboard
-                }
-                if (outcome.homeUsage != null && outcome.homeUsage != homeUsage) {
-                    homeUsage = outcome.homeUsage
-                }
-                if (outcome.phoneUsageAt != null) {
-                    phoneUsageAt = outcome.phoneUsageAt
-                    if (outcome.phoneUsage != phoneUsage) phoneUsage = outcome.phoneUsage
-                }
-                if (outcome.lastCounter != null) lastCounter = outcome.lastCounter
-                if (outcome.speedSample != null) speedFlow.value = outcome.speedSample
-                if (outcome.freshDevices.isNotEmpty()) newDevices = outcome.freshDevices
-            }
-            is RouterResult.Fail -> {
-                if (dashboard == null) error = r
-                else pollFailed = true
-            }
-        }
-    }
+    val undoLabel = stringResource(R.string.undo)
+    val nameClearedMsg = stringResource(R.string.name_cleared)
+    val bannerDismissedMsg = stringResource(R.string.banner_dismissed)
 
-    fun connect(ip: String, user: String, pass: String, save: Boolean, userInitiated: Boolean) {
-        if (polling || manualRefreshing) return
-        if (userInitiated) {
-            manualRefreshing = true
-            error = null
-        } else {
-            polling = true
-        }
-        val prevClient = client
-        val prevClientIp = clientIp
-        val prevPhoneAt = phoneUsageAt
-        val prevCounter = lastCounter
-
-        scope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                val activeClient = if (prevClient == null || prevClientIp != ip) {
-                    RouterClient(ip, store.endpoint()) { store.saveEndpoint(it) }
-                } else prevClient
-                val r = activeClient.fetch(user, pass)
-                var nextHome: UsagePair? = null
-                var nextPhone: Pair<UsagePair, UsagePair>? = null
-                var nextPhoneAt: Long? = null
-                var nextSpeed: SpeedSample? = null
-                var nextCounter: Triple<Long, Long, Long>? = null
-                var fresh = emptyList<Device>()
-
-                if (r is RouterResult.Ok) {
-                    if (save) store.save(ip, user, pass)
-                    nextHome = homeUsageStore.record(r.dashboard.wanCounterBytes)
-                    val now = System.currentTimeMillis()
-                    if (now - prevPhoneAt > 60_000L) {
-                        nextPhone = PhoneUsage.read(context)
-                        nextPhoneAt = now
-                    }
-                    val rx = r.dashboard.wanRxBytes
-                    val tx = r.dashboard.wanTxBytes
-                    if (rx != null && tx != null) {
-                        prevCounter?.let { (prx, ptx, pt) ->
-                            val sec = (now - pt) / 1000.0
-                            if (sec > 0.5) {
-                                nextSpeed = SpeedSample(
-                                    downMbps = ((rx - prx).coerceAtLeast(0L) * 8.0 / sec) / 1e6,
-                                    upMbps = ((tx - ptx).coerceAtLeast(0L) * 8.0 / sec) / 1e6,
-                                )
-                            }
-                        }
-                        nextCounter = Triple(rx, tx, now)
-                    }
-                    fresh = newDeviceAlert.check(r.dashboard.devices)
-                }
-                PollOutcome(
-                    result = r,
-                    client = activeClient,
-                    clientIp = ip,
-                    homeUsage = nextHome,
-                    phoneUsage = nextPhone,
-                    phoneUsageAt = nextPhoneAt,
-                    speedSample = nextSpeed,
-                    lastCounter = nextCounter,
-                    freshDevices = fresh,
-                )
-            }
-            manualRefreshing = false
-            polling = false
-            applyOutcome(outcome)
-        }
-    }
-
-    fun connectSaved(userInitiated: Boolean) {
-        scope.launch {
-            val saved = withContext(Dispatchers.IO) {
-                store.password()?.let { Triple(store.ip(), store.user(), it) }
-            }
-            saved?.let { connect(it.first, it.second, it.third, save = false, userInitiated = userInitiated) }
-        }
-    }
-
-    // Load all initial SharedPreferences off the main thread on cold start.
-    LaunchedEffect(Unit) {
-        val init = withContext(Dispatchers.IO) {
-            val mode = store.themeMode()
-            val ip = store.ip()
-            val user = store.user()
-            val names = deviceNames.all()
-            val pass = store.password()
-            Triple(Triple(mode, ip, user), names, pass)
-        }
-        themeMode = init.first.first
-        savedIp = init.first.second
-        savedUser = init.first.third
-        customNames = init.second
-        init.third?.let { connect(savedIp, savedUser, it, save = false, userInitiated = true) }
-    }
-
-    // Lifecycle-aware 3s router poll: stops completely when app is backgrounded.
-    val hasDashboard = dashboard != null
-    LaunchedEffect(hasDashboard, lifecycleOwner) {
+    // Lifecycle-aware adaptive polling with exponential backoff.
+    val hasDashboard = state.dashboard != null
+    LaunchedEffect(hasDashboard, tab, lifecycleOwner) {
         if (!hasDashboard) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                delay(3000)
-                connectSaved(userInitiated = false)
+                delay(vm.nextPollDelayMs(tab))
+                vm.connectSaved(userInitiated = false)
             }
         }
     }
 
-    // Lifecycle-aware 1s TrafficStats fallback: active ONLY on Home (0) and Usage (3) tabs.
+    // Lifecycle-aware 1s TrafficStats fallback: active ONLY on Home (0) and Usage (3).
     val liveTabVisible = hasDashboard && (tab == 0 || tab == 3)
     LaunchedEffect(liveTabVisible, lifecycleOwner) {
         if (!liveTabVisible) return@LaunchedEffect
@@ -311,34 +207,32 @@ fun DataPulseApp() {
             var pt = System.currentTimeMillis()
             while (true) {
                 delay(1000)
-                val rx = TrafficStats.getTotalRxBytes()
-                val tx = TrafficStats.getTotalTxBytes()
-                val now = System.currentTimeMillis()
-                val sec = (now - pt) / 1000.0
-                if (sec > 0.5 && rx >= prx && tx >= ptx) {
-                    val d = ((rx - prx) * 8.0 / sec) / 1e6
-                    val u = ((tx - ptx) * 8.0 / sec) / 1e6
-                    val cur = speedFlow.value
-                    if (cur.downMbps == null || cur.upMbps == null ||
-                        abs(cur.downMbps - d) > 0.05 || abs(cur.upMbps - u) > 0.05
-                    ) {
-                        speedFlow.value = SpeedSample(d, u)
-                    }
-                }
-                prx = rx; ptx = tx; pt = now
+                val next = vm.samplePhoneTrafficTick(prx, ptx, pt)
+                prx = next.first
+                ptx = next.second
+                pt = next.third
             }
         }
     }
 
-    DataPulseTheme(darkTheme = dark) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
+    DataPulseTheme(darkTheme = dark, dynamicColor = state.dynamicColor) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+        ) { innerPadding ->
+            Column(
+                Modifier.fillMaxSize()
+                    .padding(innerPadding)
+                    .imePadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+            ) {
+                // Header
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     Column {
                         Text(
                             stringResource(
                                 when {
-                                    dashboard == null -> R.string.app_name
+                                    state.dashboard == null -> R.string.app_name
                                     tab == 0 -> R.string.tab_home
                                     tab == 1 -> R.string.tab_devices
                                     tab == 2 -> R.string.wifi
@@ -346,24 +240,23 @@ fun DataPulseApp() {
                                     else -> R.string.tab_settings
                                 }
                             ),
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Bold
+                            style = MaterialTheme.typography.headlineMedium,
                         )
-                        if (dashboard != null && tab != 4) {
+                        if (state.dashboard != null && tab != 4) {
                             Text(
-                                stringResource(if (pollFailed) R.string.retrying else R.string.updated_now),
-                                color = if (pollFailed) WarningAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 13.sp
+                                stringResource(if (state.pollFailed) R.string.retrying else R.string.updated_now),
+                                color = if (state.pollFailed) WarningAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
                             )
                         }
                     }
-                    if (dashboard != null && tab != 4) {
+                    if (state.dashboard != null && tab != 4) {
                         IconButton(
-                            onClick = { connectSaved(userInitiated = true) },
-                            enabled = !manualRefreshing,
+                            onClick = { vm.connectSaved(userInitiated = true) },
+                            enabled = !state.manualRefreshing,
                             modifier = Modifier.size(48.dp)
                         ) {
-                            if (manualRefreshing) {
+                            if (state.manualRefreshing) {
                                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = WifiBlue)
                             } else {
                                 Icon(
@@ -374,115 +267,139 @@ fun DataPulseApp() {
                         }
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                Spacer(Modifier.height(12.dp))
 
-                val d = dashboard
-                when {
-                    d == null -> {
-                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                            LoginCard(
-                                initialIp = savedIp,
-                                initialUser = savedUser,
-                                loading = manualRefreshing,
-                                error = error,
-                                onConnect = { ip, u, p ->
-                                    savedIp = ip
-                                    savedUser = u
-                                    connect(ip, u, p, save = true, userInitiated = true)
-                                }
-                            )
+                // Main Content with smooth 140ms AnimatedContent transitions
+                Box(Modifier.weight(1f)) {
+                    val d = state.dashboard
+                    when {
+                        d == null && state.manualRefreshing && state.error == null -> {
+                            ConnectingSkeleton()
                         }
-                    }
-                    tab == 2 && d.wifi != null -> {
-                        Box(Modifier.weight(1f)) {
-                            WifiSettingsScreen(
-                                initial = d.wifi,
-                                busy = wifiBusy,
-                                message = wifiMsg,
-                                onBack = { tab = 0; wifiMsg = null },
-                                onApply = { want, newPass ->
-                                    wifiBusy = true
-                                    wifiMsg = null
-                                    scope.launch {
-                                        val err = withContext(Dispatchers.IO) {
-                                            val saved = store.password()
-                                            val activeClient = client
-                                            if (saved == null || activeClient == null) "login required"
-                                            else activeClient.applyWifi(store.user(), saved, want, newPass)
-                                        }
-                                        wifiBusy = false
-                                        wifiMsg = err ?: "OK"
-                                        if (err == null) connectSaved(userInitiated = true)
+                        d == null -> {
+                            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                                LoginCard(
+                                    initialIp = state.savedIp,
+                                    initialUser = state.savedUser,
+                                    loading = state.manualRefreshing,
+                                    error = state.error,
+                                    onDetectGateway = { vm.detectGatewayIp() },
+                                    onConnect = { ip, u, p ->
+                                        vm.connect(ip, u, p, save = true, userInitiated = true)
                                     }
-                                }
-                            )
-                        }
-                    }
-                    tab == 4 -> {
-                        SettingsTab(
-                            modifier = Modifier.weight(1f),
-                            themeMode = themeMode,
-                            onCycleTheme = {
-                                val next = when (themeMode) {
-                                    "system" -> "dark"
-                                    "dark" -> "light"
-                                    else -> "system"
-                                }
-                                themeMode = next
-                                scope.launch(Dispatchers.IO) { store.saveThemeMode(next) }
-                            },
-                            onAbout = { showAbout = true },
-                            onLogout = {
-                                scope.launch(Dispatchers.IO) { store.clear() }
-                                dashboard = null
-                                pollFailed = false
-                                tab = 0
+                                )
                             }
-                        )
-                    }
-                    else -> {
-                        val activeListState = when (tab) {
-                            1 -> devicesListState
-                            3 -> usageListState
-                            else -> homeListState
                         }
-                        Box(Modifier.weight(1f)) {
-                            DashboardView(
-                                d = d,
-                                listState = activeListState,
-                                customNames = customNames,
-                                homeUsage = homeUsage,
-                                phoneUsage = phoneUsage,
-                                speedFlow = speedFlow,
-                                newDevices = newDevices,
-                                tab = tab,
-                                onNavigateTab = { target ->
-                                    if (tab != target) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        tab = target
+                        else -> {
+                            AnimatedContent(
+                                targetState = tab,
+                                transitionSpec = {
+                                    fadeIn(tween(140)) togetherWith fadeOut(tween(110))
+                                },
+                                label = "tab_transition",
+                            ) { currentTab ->
+                                when {
+                                    currentTab == 2 && d.wifi != null -> {
+                                        WifiSettingsScreen(
+                                            initial = d.wifi,
+                                            busy = state.wifiBusy,
+                                            message = state.wifiMsg,
+                                            onBack = { tab = 0; vm.clearWifiMessage() },
+                                            onApply = { want, newPass -> vm.applyWifi(want, newPass) }
+                                        )
                                     }
-                                },
-                                onDismissNew = { newDevices = emptyList() },
-                                onGrantUsage = {
-                                    context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                                },
-                                onRename = { mac, name ->
-                                    deviceNames.set(mac, name)
-                                    customNames = deviceNames.all()
-                                },
-                                onEnableAlerts = {
-                                    if (Build.VERSION.SDK_INT >= 33) {
-                                        notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                    currentTab == 4 -> {
+                                        SettingsTab(
+                                            themeMode = state.themeMode,
+                                            dynamicColor = state.dynamicColor,
+                                            language = state.language,
+                                            onCycleTheme = { vm.cycleTheme() },
+                                            onToggleDynamic = { vm.setDynamicColor(it) },
+                                            onCycleLanguage = {
+                                                vm.cycleLanguage()
+                                                onRecreateForLanguage()
+                                            },
+                                            onAbout = { showAbout = true },
+                                            onLogout = { vm.logout(); tab = 0 }
+                                        )
                                     }
-                                },
-                                onRefresh = { connectSaved(userInitiated = true) }
-                            )
+                                    else -> {
+                                        val activeListState = when (currentTab) {
+                                            1 -> devicesListState
+                                            3 -> usageListState
+                                            else -> homeListState
+                                        }
+                                        PullToRefreshBox(
+                                            isRefreshing = state.manualRefreshing,
+                                            onRefresh = { vm.connectSaved(userInitiated = true) },
+                                            modifier = Modifier.fillMaxSize(),
+                                        ) {
+                                            DashboardView(
+                                                d = d,
+                                                vm = vm,
+                                                listState = activeListState,
+                                                customNames = state.customNames,
+                                                lastSeen = state.lastSeen,
+                                                homeUsage = state.homeUsage,
+                                                phoneUsage = state.phoneUsage,
+                                                quotaStats = state.quotaStats,
+                                                speedFlow = vm.speedFlow,
+                                                newDevices = state.newDevices,
+                                                tab = currentTab,
+                                                onNavigateTab = { target ->
+                                                    if (tab != target) {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        tab = target
+                                                    }
+                                                },
+                                                onDismissNew = {
+                                                    vm.dismissNewDevices()
+                                                    scope.launch {
+                                                        val res = snackbarHostState.showSnackbar(
+                                                            message = bannerDismissedMsg,
+                                                            actionLabel = undoLabel,
+                                                            duration = SnackbarDuration.Short,
+                                                        )
+                                                        if (res == SnackbarResult.ActionPerformed) vm.restoreNewDevices()
+                                                    }
+                                                },
+                                                onGrantUsage = {
+                                                    context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                                                },
+                                                onEditQuota = { showQuotaDialog = true },
+                                                onRename = { mac, name ->
+                                                    val prev = vm.renameDevice(mac, name)
+                                                    if (name.isBlank() && !prev.isNullOrBlank()) {
+                                                        scope.launch {
+                                                            val res = snackbarHostState.showSnackbar(
+                                                                message = nameClearedMsg,
+                                                                actionLabel = undoLabel,
+                                                                duration = SnackbarDuration.Short,
+                                                            )
+                                                            if (res == SnackbarResult.ActionPerformed) {
+                                                                vm.renameDevice(mac, prev)
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                onEnableAlerts = {
+                                                    if (Build.VERSION.SDK_INT >= 33) {
+                                                        notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                                    }
+                                                },
+                                                onRefresh = { vm.connectSaved(userInitiated = true) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
 
-                if (dashboard != null) {
+                if (state.dashboard != null) {
                     BottomBar(tab) { next ->
                         if (tab != next) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -493,14 +410,56 @@ fun DataPulseApp() {
             }
         }
         if (showAbout) AboutDialog { showAbout = false }
+        if (showQuotaDialog) {
+            QuotaDialog(
+                currentQuotaGb = state.quotaGb,
+                currentResetDay = state.quotaResetDay,
+                onDismiss = { showQuotaDialog = false },
+                onSave = { qGb, rDay ->
+                    vm.saveQuota(qGb, rDay)
+                    showQuotaDialog = false
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConnectingSkeleton() {
+    val transition = rememberInfiniteTransition(label = "skeleton")
+    val alpha by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.75f,
+        animationSpec = infiniteRepeatable(tween(700, easing = LinearEasing), RepeatMode.Reverse),
+        label = "skeleton_alpha",
+    )
+    val base = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha)
+    Column(
+        Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text(
+            stringResource(R.string.loading_router),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Box(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(22.dp)).background(base))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.weight(1f).height(88.dp).clip(RoundedCornerShape(16.dp)).background(base))
+            Box(Modifier.weight(1f).height(88.dp).clip(RoundedCornerShape(16.dp)).background(base))
+        }
+        Box(Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(22.dp)).background(base))
     }
 }
 
 @Composable
 private fun SettingsTab(
-    modifier: Modifier,
     themeMode: String,
+    dynamicColor: Boolean,
+    language: String,
     onCycleTheme: () -> Unit,
+    onToggleDynamic: (Boolean) -> Unit,
+    onCycleLanguage: () -> Unit,
     onAbout: () -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -510,25 +469,39 @@ private fun SettingsTab(
         "light" -> stringResource(R.string.theme_light)
         else -> stringResource(R.string.theme_system)
     }
+    val langLabel = when (language) {
+        "ar" -> stringResource(R.string.lang_ar)
+        "en" -> stringResource(R.string.lang_en)
+        else -> stringResource(R.string.lang_system)
+    }
     Column(
-        modifier.verticalScroll(rememberScrollState()),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text(stringResource(R.string.preferences), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Text(stringResource(R.string.preferences), style = MaterialTheme.typography.titleMedium)
         Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
-            Column(Modifier.padding(8.dp)) {
+            Column(Modifier.padding(6.dp)) {
                 ListItem(
                     headlineContent = { Text(stringResource(R.string.theme_label)) },
-                    trailingContent = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(themeLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("  ›", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    },
+                    trailingContent = { Text("$themeLabel  ›", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                     modifier = Modifier.clickable { onCycleTheme() }
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.dynamic_color)) },
+                        trailingContent = {
+                            Switch(checked = dynamicColor, onCheckedChange = onToggleDynamic)
+                        }
+                    )
+                }
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.language_label)) },
+                    trailingContent = { Text("$langLabel  ›", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    modifier = Modifier.clickable { onCycleLanguage() }
                 )
                 ListItem(
                     headlineContent = { Text(stringResource(R.string.about)) },
@@ -539,13 +512,13 @@ private fun SettingsTab(
         }
         Text(
             stringResource(R.string.danger_zone),
-            fontWeight = FontWeight.Bold,
-            fontSize = 18.sp,
+            style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.error
         )
         Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             ListItem(
                 headlineContent = { Text(stringResource(R.string.logout), color = MaterialTheme.colorScheme.error) },
@@ -586,7 +559,7 @@ private fun AboutDialog(onDismiss: () -> Unit) {
                     R.string.guide_live, R.string.guide_wifi,
                     R.string.guide_notif, R.string.guide_privacy
                 ).forEach { id ->
-                    Text(stringResource(id), lineHeight = 22.sp)
+                    Text(stringResource(id), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         },
@@ -597,19 +570,80 @@ private fun AboutDialog(onDismiss: () -> Unit) {
 }
 
 @Composable
+private fun QuotaDialog(
+    currentQuotaGb: Int,
+    currentResetDay: Int,
+    onDismiss: () -> Unit,
+    onSave: (Int, Int) -> Unit,
+) {
+    var quotaText by remember { mutableStateOf(currentQuotaGb.toString()) }
+    var resetText by remember { mutableStateOf(currentResetDay.toString()) }
+    val presets = listOf(140, 200, 250, 400, 600)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.monthly_quota)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    presets.forEach { gb ->
+                        FilterChip(
+                            selected = quotaText == gb.toString(),
+                            onClick = { quotaText = gb.toString() },
+                            label = { Text("$gb GB") }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = quotaText,
+                    onValueChange = { quotaText = it.filter { c -> c.isDigit() }.take(4) },
+                    label = { Text(stringResource(R.string.quota_gb_label)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = resetText,
+                    onValueChange = { resetText = it.filter { c -> c.isDigit() }.take(2) },
+                    label = { Text(stringResource(R.string.quota_reset_day)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val q = quotaText.toIntOrNull()?.coerceIn(10, 5000) ?: currentQuotaGb
+                val r = resetText.toIntOrNull()?.coerceIn(1, 28) ?: currentResetDay
+                onSave(q, r)
+            }) { Text(stringResource(R.string.save)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        }
+    )
+}
+
+@Composable
 private fun LoginCard(
     initialIp: String,
     initialUser: String,
     loading: Boolean,
     error: RouterResult.Fail?,
+    onDetectGateway: () -> String?,
     onConnect: (String, String, String) -> Unit,
 ) {
+    val ctx = LocalContext.current
     var ip by remember(initialIp) { mutableStateOf(initialIp) }
     var user by remember(initialUser) { mutableStateOf(initialUser) }
     var pass by remember { mutableStateOf("") }
     Card(
         shape = RoundedCornerShape(26.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             Box(
@@ -624,15 +658,26 @@ private fun LoginCard(
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(R.string.router_login), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.router_login), style = MaterialTheme.typography.titleLarge)
                 Text(
                     stringResource(R.string.login_hint),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp
+                    style = MaterialTheme.typography.bodyMedium
                 )
             }
             PrettyField(stringResource(R.string.router_ip), ip, { ip = it })
+            TextButton(
+                onClick = {
+                    val gw = onDetectGateway()
+                    if (gw != null) {
+                        ip = gw
+                        Toast.makeText(ctx, ctx.getString(R.string.gateway_detected, gw), Toast.LENGTH_SHORT).show()
+                    }
+                },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                Text(stringResource(R.string.detect_gateway), color = WifiBlue, fontWeight = FontWeight.SemiBold)
+            }
             PrettyField(stringResource(R.string.username), user, { user = it })
             PrettyField(stringResource(R.string.password), pass, { pass = it }, password = true)
             if (error != null) {
@@ -650,7 +695,7 @@ private fun LoginCard(
                                 }
                             ),
                             color = MaterialTheme.colorScheme.error,
-                            lineHeight = 20.sp
+                            style = MaterialTheme.typography.bodyMedium,
                         )
                         if (error.detail.isNotBlank()) {
                             Text(error.detail, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
@@ -679,23 +724,161 @@ private fun LoginCard(
     }
 }
 
+private fun parseSnrDb(raw: String?): Double? {
+    if (raw.isNullOrBlank()) return null
+    val num = Regex("""\d+(\.\d+)?""").find(raw)?.value?.toDoubleOrNull() ?: return null
+    return if (num > 50.0) num / 10.0 else num
+}
+
 @Composable
-private fun LiveThroughputCard(speedFlow: StateFlow<SpeedSample>) {
+private fun LiveSparkline(
+    downHistory: FloatArray,
+    upHistory: FloatArray,
+    count: Int,
+    cursor: Int,
+    modifier: Modifier = Modifier,
+) {
+    val downPath = remember { Path() }
+    val upPath = remember { Path() }
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        drawLine(gridColor, androidx.compose.ui.geometry.Offset(0f, h * 0.5f), androidx.compose.ui.geometry.Offset(w, h * 0.5f), 1f)
+        drawLine(gridColor, androidx.compose.ui.geometry.Offset(0f, h), androidx.compose.ui.geometry.Offset(w, h), 1f)
+        if (count < 2) return@Canvas
+        val cap = downHistory.size
+        val start = if (count < cap) 0 else cursor
+        var maxVal = 1f
+        for (i in 0 until count) {
+            val idx = (start + i) % cap
+            if (downHistory[idx] > maxVal) maxVal = downHistory[idx]
+            if (upHistory[idx] > maxVal) maxVal = upHistory[idx]
+        }
+        val stepX = w / (cap - 1).coerceAtLeast(1)
+        val xOffset = w - (count - 1) * stepX
+        downPath.reset()
+        upPath.reset()
+        for (i in 0 until count) {
+            val idx = (start + i) % cap
+            val x = xOffset + i * stepX
+            val dy = h - (downHistory[idx] / maxVal) * (h * 0.9f)
+            val uy = h - (upHistory[idx] / maxVal) * (h * 0.9f)
+            if (i == 0) {
+                downPath.moveTo(x, dy)
+                upPath.moveTo(x, uy)
+            } else {
+                downPath.lineTo(x, dy)
+                upPath.lineTo(x, uy)
+            }
+        }
+        drawPath(
+            path = upPath,
+            color = UploadViolet.copy(alpha = 0.85f),
+            style = Stroke(width = 3f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawPath(
+            path = downPath,
+            color = DownloadSky,
+            style = Stroke(width = 4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+@Composable
+private fun LiveThroughputCard(
+    speedFlow: StateFlow<SpeedSample>,
+    vm: MainViewModel,
+) {
     val sample by speedFlow.collectAsState()
     Card(
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(stringResource(R.string.live_throughput), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(stringResource(R.string.live_throughput), style = MaterialTheme.typography.titleMedium)
             Text(
                 stringResource(R.string.live_throughput_hint),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 13.sp
+                style = MaterialTheme.typography.bodySmall,
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 SpeedBox(Modifier.weight(1f), stringResource(R.string.download), sample.downMbps, DownloadSky)
                 SpeedBox(Modifier.weight(1f), stringResource(R.string.upload), sample.upMbps, UploadViolet)
+            }
+            LiveSparkline(
+                downHistory = vm.downHistory,
+                upHistory = vm.upHistory,
+                count = vm.historyCount,
+                cursor = vm.historyCursor,
+                modifier = Modifier.fillMaxWidth().height(54.dp).padding(top = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuotaCard(stats: QuotaStats?, onEdit: () -> Unit) {
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text(stringResource(R.string.monthly_quota), style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = onEdit, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                    Text(stringResource(R.string.quota_edit), color = WifiBlue)
+                }
+            }
+            if (stats != null) {
+                val barColor = when {
+                    stats.fraction >= 0.9f -> DangerRed
+                    stats.fraction >= 0.75f -> WarningAmber
+                    else -> WifiBlue
+                }
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
+                    Text(
+                        stringResource(R.string.quota_remaining, "%.1f".format(Locale.US, stats.remainingGb)),
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = barColor,
+                        style = MaterialTheme.typography.titleLarge.tabular(),
+                    )
+                    Text(
+                        stringResource(R.string.quota_cycle_left, stats.daysInCycleLeft),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { stats.fraction },
+                    color = barColor,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
+                )
+                Text(
+                    stringResource(R.string.quota_used, "%.1f".format(Locale.US, stats.usedGb), stats.quotaGb),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                    Text(
+                        stringResource(R.string.quota_burn, "%.1f".format(Locale.US, stats.dailyAvgGb)),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    stats.daysLeft?.let {
+                        Text(
+                            stringResource(R.string.quota_days_left, it),
+                            color = if (it < stats.daysInCycleLeft) WarningAmber else DataGreen,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
             }
         }
     }
@@ -705,16 +888,20 @@ private fun LiveThroughputCard(speedFlow: StateFlow<SpeedSample>) {
 @Composable
 private fun DashboardView(
     d: Dashboard,
+    vm: MainViewModel,
     listState: LazyListState,
     customNames: Map<String, String>,
+    lastSeen: Map<String, Long>,
     homeUsage: UsagePair?,
     phoneUsage: Pair<UsagePair, UsagePair>?,
+    quotaStats: QuotaStats?,
     speedFlow: StateFlow<SpeedSample>,
     newDevices: List<Device>,
     tab: Int,
     onNavigateTab: (Int) -> Unit,
     onDismissNew: () -> Unit,
     onGrantUsage: () -> Unit,
+    onEditQuota: () -> Unit,
     onRename: (String, String) -> Unit,
     onEnableAlerts: () -> Unit,
     onRefresh: () -> Unit,
@@ -723,13 +910,13 @@ private fun DashboardView(
     var detail by remember { mutableStateOf<Device?>(null) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(0) }
+    var sortMode by remember { mutableStateOf(0) } // 0=status, 1=name, 2=ip
 
     val onlineCount = remember(d.devices) { d.devices.count { it.active } }
     val previewDevices = remember(d.devices) { d.devices.filter { it.active }.take(3) }
-    val filteredPair = remember(d.devices, customNames, query, filter) {
+    val filteredPair = remember(d.devices, customNames, query, filter, sortMode) {
         val q = query.trim()
-        val on = ArrayList<Device>()
-        val off = ArrayList<Device>()
+        val matching = ArrayList<Device>()
         for (dev in d.devices) {
             if (filter == 1 && !dev.active) continue
             if (filter == 2 && dev.active) continue
@@ -741,12 +928,26 @@ private fun DashboardView(
                     (cName != null && cName.contains(q, true))
                 if (!hit) continue
             }
-            if (dev.active) on.add(dev) else off.add(dev)
+            matching.add(dev)
         }
+        when (sortMode) {
+            1 -> matching.sortBy { (customNames[it.upperMac] ?: it.name).lowercase() }
+            2 -> matching.sortBy { vm.historyStore.ipSortKey(it.ip) }
+        }
+        val on = ArrayList<Device>()
+        val off = ArrayList<Device>()
+        for (dev in matching) if (dev.active) on.add(dev) else off.add(dev)
         on to off
     }
     val onlineDevices = filteredPair.first
     val offlineDevices = filteredPair.second
+
+    val snrDownVal = remember(d.snrDown) { parseSnrDb(d.snrDown) }
+    val syncPct = remember(d.downMbps, d.downMaxMbps) {
+        val cur = d.downMbps
+        val max = d.downMaxMbps
+        if (cur != null && max != null && max > 0.0) ((cur / max) * 100.0).toInt().coerceIn(0, 100) else null
+    }
 
     LazyColumn(
         state = listState,
@@ -757,7 +958,8 @@ private fun DashboardView(
             item(key = "newdev", contentType = "banner") {
                 Card(
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = DataGreen.copy(alpha = 0.15f))
+                    colors = CardDefaults.cardColors(containerColor = DataGreen.copy(alpha = 0.14f)),
+                    border = BorderStroke(1.dp, DataGreen.copy(alpha = 0.35f)),
                 ) {
                     Row(
                         Modifier.fillMaxWidth().padding(16.dp),
@@ -782,27 +984,60 @@ private fun DashboardView(
         }
 
         if (tab == 0) {
-            item(key = "dsl", contentType = "dsl") {
+            // Focal Hero Card: DSL Line + Health Verdict + Sync Ratio
+            item(key = "dsl_hero", contentType = "dsl") {
                 Card(
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            stringResource(R.string.dsl_line) + (d.dslStatus?.let { " · $it" } ?: ""),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp
-                        )
+                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                            Text(
+                                stringResource(R.string.dsl_line) + (d.dslStatus?.let { " · $it" } ?: ""),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            if (snrDownVal != null) {
+                                val (badgeText, badgeColor) = when {
+                                    snrDownVal >= 10.0 -> R.string.dsl_excellent to DataGreen
+                                    snrDownVal >= 6.0 -> R.string.dsl_fair to WarningAmber
+                                    else -> R.string.dsl_unstable to DangerRed
+                                }
+                                Surface(shape = RoundedCornerShape(50), color = badgeColor.copy(alpha = 0.15f)) {
+                                    Text(
+                                        stringResource(badgeText),
+                                        color = badgeColor,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             SpeedBox(Modifier.weight(1f), stringResource(R.string.download), d.downMbps, DownloadSky)
                             SpeedBox(Modifier.weight(1f), stringResource(R.string.upload), d.upMbps, UploadViolet)
                         }
-                        d.downMaxMbps?.let {
-                            Text(
-                                stringResource(R.string.max_rate, "%.1f".format(Locale.US, it)),
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                                fontSize = 14.sp
+                        if (syncPct != null) {
+                            LinearProgressIndicator(
+                                progress = { syncPct / 100f },
+                                color = DownloadSky,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
                             )
+                            Text(
+                                stringResource(R.string.sync_ratio, syncPct) +
+                                    (d.downMaxMbps?.let { " · " + stringResource(R.string.max_rate, "%.1f".format(Locale.US, it)) } ?: ""),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        } else {
+                            d.downMaxMbps?.let {
+                                Text(
+                                    stringResource(R.string.max_rate, "%.1f".format(Locale.US, it)),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         }
                         if (!d.snrDown.isNullOrBlank() || !d.snrUp.isNullOrBlank()) {
                             Text(
@@ -812,116 +1047,74 @@ private fun DashboardView(
                                     d.snrUp?.ifBlank { "—" } ?: "—"
                                 ),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 13.5.sp
-                            )
-                        }
-                        d.uptimeSec?.let {
-                            Text(
-                                stringResource(R.string.uptime, formatUptime(it)),
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                                fontSize = 14.sp
+                                style = MaterialTheme.typography.bodySmall,
                             )
                         }
                     }
                 }
             }
-            item(key = "wifi_summary", contentType = "wifi_summary") {
-                Card(
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(shape = RoundedCornerShape(50), color = DataGreen.copy(alpha = 0.15f)) {
-                            Text(
-                                stringResource(R.string.connected),
-                                color = DataGreen,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_wifi),
-                                contentDescription = stringResource(R.string.wifi),
-                                tint = WifiBlue,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                d.ssid ?: stringResource(R.string.wifi),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp
-                            )
-                        }
-                        if (d.ssid == null) {
-                            Text(
-                                stringResource(R.string.wifi_unknown),
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                            )
-                        }
-                        d.channel?.let { Text(stringResource(R.string.channel, it)) }
-                        d.wifiMode?.let { Text(stringResource(R.string.mode, it)) }
-                        if (d.wifiMode?.contains("802.11g") == true || d.wifiMode == "802.11b") {
-                            Surface(shape = RoundedCornerShape(50), color = WarningAmber.copy(alpha = 0.15f)) {
-                                Text(
-                                    stringResource(R.string.legacy_mode_warn),
-                                    color = WarningAmber,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
+
+            // Compact 2x2 KPI Grid
+            item(key = "kpi_grid", contentType = "kpi") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        KpiTile(
+                            modifier = Modifier.weight(1f).clickable { onNavigateTab(1) },
+                            label = stringResource(R.string.devices_kpi),
+                            value = "$onlineCount/${d.wifi?.maxClients ?: 32}",
+                            accent = DataGreen,
+                        )
+                        KpiTile(
+                            modifier = Modifier.weight(1f).clickable { onNavigateTab(3) },
+                            label = stringResource(R.string.usage_today),
+                            value = phoneUsage?.let { formatBytes(it.first.todayBytes) } ?: "—",
+                            accent = WifiBlue,
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        KpiTile(
+                            modifier = Modifier.weight(1f).clickable { onNavigateTab(2) },
+                            label = d.ssid ?: stringResource(R.string.wifi),
+                            value = d.channel?.let { stringResource(R.string.channel, it) } ?: "—",
+                            accent = MaterialTheme.colorScheme.onSurface,
+                        )
+                        KpiTile(
+                            modifier = Modifier.weight(1f),
+                            label = d.wifiMode ?: stringResource(R.string.dsl_line),
+                            value = d.uptimeSec?.let { formatUptime(it) } ?: "—",
+                            accent = MaterialTheme.colorScheme.onSurface,
+                        )
                     }
                 }
             }
-            item(key = "kpi", contentType = "kpi") {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.weight(1f).clickable { onNavigateTab(1) },
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                    ) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(stringResource(R.string.devices_kpi), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-                            Text(
-                                "$onlineCount/${d.wifi?.maxClients ?: 32}",
-                                fontSize = 26.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = DataGreen,
-                                style = TABULAR_STYLE
-                            )
-                        }
-                    }
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.weight(1f).clickable { onNavigateTab(3) },
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                    ) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(stringResource(R.string.usage_today), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-                            Text(
-                                phoneUsage?.let { formatBytes(it.first.todayBytes) } ?: "—",
-                                fontSize = 26.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = WifiBlue,
-                                maxLines = 1,
-                                softWrap = false,
-                                style = TABULAR_STYLE
-                            )
-                        }
+
+            if (d.wifiMode?.contains("802.11g") == true || d.wifiMode == "802.11b") {
+                item(key = "legacy_warn", contentType = "warn") {
+                    Surface(shape = RoundedCornerShape(14.dp), color = WarningAmber.copy(alpha = 0.14f)) {
+                        Text(
+                            stringResource(R.string.legacy_mode_warn),
+                            color = WarningAmber,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
                     }
                 }
             }
+
+            item(key = "live", contentType = "live") {
+                LiveThroughputCard(speedFlow, vm)
+            }
+
             if (previewDevices.isNotEmpty()) {
                 item(key = "preview", contentType = "preview") {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(stringResource(R.string.online_preview), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(stringResource(R.string.online_preview), style = MaterialTheme.typography.titleMedium)
                         previewDevices.forEach { dev ->
                             DeviceCard(
                                 dev = dev,
                                 customName = customNames[dev.upperMac],
+                                lastSeenMs = lastSeen[dev.upperMac],
                                 onClick = { detail = dev },
                                 onRename = { renaming = dev }
                             )
@@ -929,14 +1122,14 @@ private fun DashboardView(
                     }
                 }
             }
-            item(key = "live", contentType = "live") {
-                LiveThroughputCard(speedFlow)
-            }
         }
 
         if (tab == 3) {
+            item(key = "quota", contentType = "quota") {
+                QuotaCard(quotaStats, onEditQuota)
+            }
             item(key = "live", contentType = "live") {
-                LiveThroughputCard(speedFlow)
+                LiveThroughputCard(speedFlow, vm)
             }
             item(key = "usage", contentType = "usage") {
                 UsageCard(homeUsage, phoneUsage, onGrantUsage, onRefresh)
@@ -945,7 +1138,7 @@ private fun DashboardView(
 
         if (tab == 1) {
             item(key = "search", contentType = "search") {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
@@ -953,26 +1146,21 @@ private fun DashboardView(
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = { Text(stringResource(R.string.search_devices)) },
                         leadingIcon = {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_search),
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Icon(painterResource(R.drawable.ic_search), null, modifier = Modifier.size(20.dp))
                         },
                         trailingIcon = if (query.isNotEmpty()) {
                             {
                                 IconButton(onClick = { query = "" }) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_close),
-                                        contentDescription = stringResource(R.string.clear_search),
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Icon(painterResource(R.drawable.ic_close), stringResource(R.string.clear_search), modifier = Modifier.size(18.dp))
                                 }
                             }
                         } else null,
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(14.dp)
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         val labels = listOf(
                             stringResource(R.string.filter_all_count, d.devices.size),
                             stringResource(R.string.filter_online, onlineCount),
@@ -995,6 +1183,19 @@ private fun DashboardView(
                                 )
                             )
                         }
+                        Spacer(Modifier.width(4.dp))
+                        val sorts = listOf(
+                            stringResource(R.string.sort_status),
+                            stringResource(R.string.sort_name),
+                            stringResource(R.string.sort_ip)
+                        )
+                        sorts.forEachIndexed { i, sLabel ->
+                            FilterChip(
+                                selected = sortMode == i,
+                                onClick = { sortMode = i },
+                                label = { Text(sLabel) }
+                            )
+                        }
                     }
                 }
             }
@@ -1009,12 +1210,13 @@ private fun DashboardView(
             }
             if (onlineDevices.isNotEmpty()) {
                 item(key = "hdr_online", contentType = "header") {
-                    Text(stringResource(R.string.online), fontWeight = FontWeight.Bold, fontSize = 18.sp, color = DataGreen)
+                    Text(stringResource(R.string.online), style = MaterialTheme.typography.titleMedium, color = DataGreen)
                 }
                 items(onlineDevices, key = { it.stableKey }, contentType = { "device" }) { dev ->
                     DeviceCard(
                         dev = dev,
                         customName = customNames[dev.upperMac],
+                        lastSeenMs = lastSeen[dev.upperMac],
                         onClick = { detail = dev },
                         onRename = { renaming = dev }
                     )
@@ -1024,8 +1226,7 @@ private fun DashboardView(
                 item(key = "hdr_offline", contentType = "header") {
                     Text(
                         stringResource(R.string.offline),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
+                        style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -1033,6 +1234,7 @@ private fun DashboardView(
                     DeviceCard(
                         dev = dev,
                         customName = customNames[dev.upperMac],
+                        lastSeenMs = lastSeen[dev.upperMac],
                         onClick = { detail = dev },
                         onRename = { renaming = dev }
                     )
@@ -1046,7 +1248,7 @@ private fun DashboardView(
         val copiedMsg = stringResource(R.string.copied)
         ModalBottomSheet(
             onDismissRequest = { detail = null },
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = MaterialTheme.colorScheme.surface,
         ) {
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 32.dp),
@@ -1055,25 +1257,24 @@ private fun DashboardView(
                 val accent = if (dev.active) DataGreen else MaterialTheme.colorScheme.onSurfaceVariant
                 Text(
                     customNames[dev.upperMac] ?: dev.name,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
+                    style = MaterialTheme.typography.titleLarge,
                     color = accent
                 )
                 Text(stringResource(if (dev.active) R.string.online else R.string.offline), color = accent)
-                Text(dev.name)
-                if (dev.ip.isNotBlank()) Text(dev.ip)
-                if (dev.mac.isNotBlank()) Text(dev.mac)
-                if (dev.iface.isNotBlank()) Text(dev.iface)
+                Text(dev.name, style = MaterialTheme.typography.bodyMedium)
+                if (dev.ip.isNotBlank()) Text(dev.ip, style = MaterialTheme.typography.bodyMedium)
+                if (dev.mac.isNotBlank()) Text(dev.mac, style = MaterialTheme.typography.bodyMedium)
+                if (dev.iface.isNotBlank()) Text(dev.iface, style = MaterialTheme.typography.bodyMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (dev.mac.isNotBlank()) {
-                        OutlinedButton(onClick = {
-                            copyText(ctx, "mac", dev.mac, copiedMsg)
-                        }) { Text(stringResource(R.string.copy_mac)) }
+                        OutlinedButton(onClick = { copyText(ctx, "mac", dev.mac, copiedMsg) }) {
+                            Text(stringResource(R.string.copy_mac))
+                        }
                     }
                     if (dev.ip.isNotBlank()) {
-                        OutlinedButton(onClick = {
-                            copyText(ctx, "ip", dev.ip, copiedMsg)
-                        }) { Text(stringResource(R.string.copy_ip)) }
+                        OutlinedButton(onClick = { copyText(ctx, "ip", dev.ip, copiedMsg) }) {
+                            Text(stringResource(R.string.copy_ip))
+                        }
                     }
                     Button(
                         onClick = { renaming = dev; detail = null },
@@ -1094,6 +1295,34 @@ private fun DashboardView(
     }
 }
 
+@Composable
+private fun KpiTile(modifier: Modifier, label: String, value: String, accent: Color) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                label,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                value,
+                style = MaterialTheme.typography.titleLarge.tabular(),
+                color = accent,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 private fun copyText(ctx: Context, label: String, value: String, toastText: String) {
     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     cm.setPrimaryClip(ClipData.newPlainText(label, value))
@@ -1103,15 +1332,13 @@ private fun copyText(ctx: Context, label: String, value: String, toastText: Stri
 @Composable
 private fun SpeedBox(modifier: Modifier, label: String, mbps: Double?, accent: Color) {
     Column(modifier) {
-        Text(label, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         Text(
             mbps?.let { "%.1f".format(Locale.US, it) } ?: "—",
-            fontSize = 30.sp,
-            style = TABULAR_STYLE,
-            fontWeight = FontWeight.Bold,
-            color = accent
+            style = MaterialTheme.typography.displaySmall,
+            color = accent,
         )
-        Text("Mbps", color = accent)
+        Text("Mbps", color = accent, style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -1127,26 +1354,55 @@ private fun formatUptime(sec: Long): String {
 }
 
 @Composable
+private fun formatLastSeen(lastSeenMs: Long?): String? {
+    if (lastSeenMs == null) return null
+    val mins = ((System.currentTimeMillis() - lastSeenMs) / 60_000L).coerceAtLeast(0L)
+    return when {
+        mins < 1 -> stringResource(R.string.last_seen_just_now)
+        mins < 60 -> stringResource(R.string.last_seen_min, mins)
+        mins < 1440 -> stringResource(R.string.last_seen_hr, mins / 60)
+        else -> stringResource(R.string.last_seen_day, mins / 1440)
+    }
+}
+
+@Composable
 private fun DeviceCard(
     dev: Device,
     customName: String?,
+    lastSeenMs: Long?,
     onClick: () -> Unit,
     onRename: () -> Unit,
 ) {
     val accent = if (dev.active) DataGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
     val subtitle = remember(dev.name, dev.ip, dev.mac, dev.iface, customName) { dev.subtitle(customName) }
+    val kindIcon = remember(dev.name, customName) {
+        when (classifyDevice(dev.name, customName)) {
+            DeviceKind.PHONE -> R.drawable.ic_phone
+            DeviceKind.LAPTOP -> R.drawable.ic_laptop
+            DeviceKind.TV -> R.drawable.ic_tv
+            DeviceKind.OTHER -> R.drawable.ic_devices
+        }
+    }
+    val seenText = if (!dev.active) formatLastSeen(lastSeenMs) else null
+
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.clickable(onClick = onClick)
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(16.dp),
+            Modifier.fillMaxWidth().padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(Modifier.size(11.dp).clip(CircleShape).background(accent))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(
+                Modifier.size(36.dp).clip(CircleShape).background(accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(painterResource(kindIcon), null, tint = accent, modifier = Modifier.size(18.dp))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     customName ?: dev.name,
                     fontWeight = FontWeight.SemiBold,
@@ -1156,29 +1412,25 @@ private fun DeviceCard(
                 )
                 Text(
                     subtitle,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (seenText != null) {
+                    Text(
+                        seenText,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                        fontSize = 11.5.sp,
+                    )
+                }
             }
-            Surface(shape = RoundedCornerShape(50), color = accent.copy(alpha = 0.15f)) {
-                Text(
-                    stringResource(if (dev.active) R.string.online else R.string.offline),
-                    color = accent,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
-            IconButton(onClick = onRename, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = onRename, modifier = Modifier.size(40.dp)) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_edit),
-                    contentDescription = stringResource(R.string.rename_device),
+                    painterResource(R.drawable.ic_edit),
+                    stringResource(R.string.rename_device),
                     modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -1198,12 +1450,7 @@ private fun RenameDialog(
         title = { Text(stringResource(R.string.rename_device)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    dev.name,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text(dev.name, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -1234,27 +1481,25 @@ private fun UsageCard(
 ) {
     Card(
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.home_usage), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(stringResource(R.string.home_usage), style = MaterialTheme.typography.titleMedium)
             if (home == null) {
                 Text(
                     stringResource(R.string.usage_empty_hint),
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                    lineHeight = 20.sp
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
                 )
                 OutlinedButton(onClick = onRefresh) { Text(stringResource(R.string.check_again)) }
             } else {
                 UsageRows(home, WifiBlue)
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
-            Text(stringResource(R.string.phone_usage), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text(stringResource(R.string.phone_usage), style = MaterialTheme.typography.titleMedium)
             if (phone == null) {
-                Text(
-                    stringResource(R.string.grant_usage_hint),
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                )
+                Text(stringResource(R.string.grant_usage_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedButton(onClick = onGrantUsage) { Text(stringResource(R.string.grant_usage)) }
             } else {
                 Text(stringResource(R.string.wifi), color = WifiBlue, fontWeight = FontWeight.SemiBold)
@@ -1270,27 +1515,23 @@ private fun UsageCard(
 private fun UsageRows(u: UsagePair, accent: Color) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.today), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+            Text(stringResource(R.string.today), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             Text(
                 formatBytes(u.todayBytes),
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleLarge.tabular(),
                 color = accent,
                 maxLines = 1,
                 softWrap = false,
-                style = TABULAR_STYLE
             )
         }
         Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.this_month), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+            Text(stringResource(R.string.this_month), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             Text(
                 formatBytes(u.monthBytes),
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleLarge.tabular(),
                 color = accent,
                 maxLines = 1,
                 softWrap = false,
-                style = TABULAR_STYLE
             )
         }
     }
@@ -1319,7 +1560,7 @@ private fun BottomBar(tab: Int, onTab: (Int) -> Unit) {
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 0.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp)
     ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
@@ -1328,6 +1569,16 @@ private fun BottomBar(tab: Int, onTab: (Int) -> Unit) {
         ) {
             NAV_ITEMS.forEachIndexed { i, (iconRes, label) ->
                 val sel = tab == i
+                val pillColor by animateColorAsState(
+                    targetValue = if (sel) WifiBlue else Color.Transparent,
+                    animationSpec = tween(160),
+                    label = "nav_pill",
+                )
+                val contentTint by animateColorAsState(
+                    targetValue = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(160),
+                    label = "nav_tint",
+                )
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1335,24 +1586,23 @@ private fun BottomBar(tab: Int, onTab: (Int) -> Unit) {
                         .clickableNoRipple { onTab(i) }.padding(vertical = 4.dp)
                 ) {
                     Box(
-                        Modifier.size(30.dp).clip(CircleShape)
-                            .background(if (sel) WifiBlue else Color.Transparent),
+                        Modifier.size(32.dp).clip(CircleShape).background(pillColor),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             painter = painterResource(iconRes),
                             contentDescription = stringResource(label),
-                            modifier = Modifier.size(20.dp),
-                            tint = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                            modifier = Modifier.size(19.dp),
+                            tint = contentTint,
                         )
                     }
                     Text(
                         stringResource(label),
-                        fontSize = 12.sp,
+                        style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                         softWrap = false,
-                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
-                        color = if (sel) WifiBlue else MaterialTheme.colorScheme.onSurfaceVariant
+                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                        color = if (sel) WifiBlue else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
