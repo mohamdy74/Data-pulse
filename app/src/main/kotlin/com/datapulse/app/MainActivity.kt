@@ -92,6 +92,7 @@ fun DataPulseApp() {
     val homeUsageStore = remember { HomeUsageStore(context) }
     var homeUsage by remember { mutableStateOf<UsagePair?>(null) }
     var phoneUsage by remember { mutableStateOf<Pair<UsagePair, UsagePair>?>(null) }
+    var phoneUsageAt by remember { mutableStateOf(0L) }
     var client by remember { mutableStateOf<RouterClient?>(null) }
     var clientIp by remember { mutableStateOf("") }
     var liveDown by remember { mutableStateOf<Double?>(null) }
@@ -117,7 +118,11 @@ fun DataPulseApp() {
                 if (r is RouterResult.Ok) {
                     if (save) store.save(ip, user, pass)
                     homeUsage = homeUsageStore.record(r.dashboard.wanCounterBytes)
-                    phoneUsage = PhoneUsage.read(context)
+                    // NetworkStats query is costly: refresh at most once a minute.
+                    if (System.currentTimeMillis() - phoneUsageAt > 60_000) {
+                        phoneUsage = PhoneUsage.read(context)
+                        phoneUsageAt = System.currentTimeMillis()
+                    }
                     val rx = r.dashboard.wanRxBytes; val tx = r.dashboard.wanTxBytes
                     if (rx != null && tx != null) {
                         val now = System.currentTimeMillis()
@@ -334,7 +339,7 @@ private fun DashboardView(d: Dashboard, customNames: Map<String, String>,
                 }
             }
         }
-        item {
+        item(key = "dsl", contentType = "dsl") {
             Card(shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

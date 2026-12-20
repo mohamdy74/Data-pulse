@@ -54,7 +54,7 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
                 sslSocketFactory = trustAllFactory()
                 hostnameVerifier = HostnameVerifier { _, _ -> true }
             }
-            connectTimeout = 4000; readTimeout = 4000
+            connectTimeout = 2500; readTimeout = 2500
             instanceFollowRedirects = true
             setRequestProperty("Referer", "$scheme://$ip/")
             setRequestProperty("User-Agent", "Mozilla/5.0")
@@ -72,7 +72,7 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
         val text = try { conn.inputStream.bufferedReader().readText() }
         catch (e: Exception) { conn.errorStream?.bufferedReader()?.readText() ?: throw e }
         lastStatus = conn.responseCode
-        lastSnippet = text.replace(Regex("\\s+"), " ").take(120)
+        lastSnippet = text.replace(WS, " ").take(120)
         conn.disconnect()
         return text.trim().removePrefix("while(1);").removePrefix("while (1)\n    ;")
             .trim().removePrefix("/*").removeSuffix("*/").trim()
@@ -81,6 +81,18 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
     private fun trustAllFactory(): SSLSocketFactory = cachedFactory
     private companion object {
         // Built once: SecureRandom/SSLContext init per request froze the UI feel.
+        val WS = Regex("\\s+")
+        val CSRF_PARAM = listOf(
+            Regex("""name=["']csrf_param["'][^>]*content=["']([^"']+)["']"""),
+            Regex("""content=["']([^"']+)["'][^>]*name=["']csrf_param["']"""),
+            Regex(""""csrf_param"\s*:\s*"([^"]+)""""))
+        val CSRF_TOKEN = listOf(
+            Regex("""name=["']csrf_token["'][^>]*content=["']([^"']+)["']"""),
+            Regex("""content=["']([^"']+)["'][^>]*name=["']csrf_token["']"""),
+            Regex(""""csrf_token"\s*:\s*"([^"]+)""""))
+        // One shared pool: creating threads every 3s refresh caused jank.
+        val pool: java.util.concurrent.ExecutorService =
+            java.util.concurrent.Executors.newFixedThreadPool(5)
         val cachedFactory: SSLSocketFactory by lazy {
             val tm = arrayOf<TrustManager>(object : X509TrustManager {
                 override fun checkClientTrusted(c: Array<X509Certificate>, a: String) {}
@@ -93,9 +105,8 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
     }
 
     private fun csrf(page: String, name: String): String? =
-        Regex("""name=["']$name["'][^>]*content=["']([^"']+)["']""").find(page)?.groupValues?.get(1)
-            ?: Regex("""content=["']([^"']+)["'][^>]*name=["']$name["']""").find(page)?.groupValues?.get(1)
-            ?: Regex(""""$name"\s*:\s*"([^"]+)"""").find(page)?.groupValues?.get(1)
+        (if (name == "csrf_param") CSRF_PARAM else CSRF_TOKEN)
+            .firstNotNullOfOrNull { it.find(page)?.groupValues?.get(1) }
 
     private fun sha256Hex(s: String): String =
         MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8))
@@ -150,7 +161,6 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
 
     private fun fetchData(): Dashboard {
         // Parallel reads: sequential round-trips made login feel hung.
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
         val fDsl = pool.submit<JSONObject?> { runCatching { JSONObject(request("/api/ntwk/dslinfo")) }.getOrNull() }
         val fInfo = pool.submit<JSONObject?> { runCatching { JSONObject(request("/api/system/deviceinfo")) }.getOrNull() }
         val fDev = pool.submit<List<Device>> { parseDevices(runCatching { request("/api/system/HostInfo") }.getOrNull()) }
@@ -159,7 +169,6 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
         val dsl = fDsl.get(); val info = fInfo.get()
         val counterFallback = listOfNotNull(dsl, info).firstNotNullOfOrNull { findCounter(it.toString()) }
         val devices = fDev.get(); val wifi = fWifi.get(); val counter = fCounter.get()
-        pool.shutdown()
         fun rate(o: JSONObject?, k: String) = o?.optDouble(k, Double.NaN)
             ?.takeIf { !it.isNaN() && it > 0 }?.div(1024.0)
         return Dashboard(
