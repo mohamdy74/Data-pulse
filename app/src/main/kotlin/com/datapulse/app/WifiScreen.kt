@@ -1,16 +1,18 @@
 package com.datapulse.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,7 +20,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -28,33 +32,51 @@ import androidx.compose.ui.unit.sp
 import com.datapulse.app.router.WifiSettings
 import com.datapulse.app.ui.theme.WifiBlue
 
-@OptIn(ExperimentalMaterial3Api::class)
+// Metrics copied 1:1 from preview/wifi_render.py (780px wide = 390dp):
+// outer margin 20, card radius 22, inner padding 24, field h42 r12,
+// label 17 bold, sub 13.5 muted, dropdown blue border + hint inside.
 @Composable
-fun PrettyDropdown(label: String, hint: String, value: String, options: List<String>,
-                   onPick: (String) -> Unit) {
+private fun FieldLabel(label: String, sub: String? = null) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, fontWeight = FontWeight.Bold, fontSize = 17.sp, lineHeight = 22.sp)
+        if (sub != null) Text(sub, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 13.5.sp, lineHeight = 18.sp)
+    }
+}
+
+@Composable
+fun PrettyDropdown(label: String, sub: String, hintInside: String, value: String,
+                   options: List<String>, onPick: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-        Text(hint, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-        ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
-            OutlinedTextField(
-                value = value, onValueChange = {}, readOnly = true, singleLine = true,
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = open) },
-                shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    focusedBorderColor = WifiBlue,
-                    unfocusedBorderColor = Color.Transparent),
-                modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth())
-            ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false },
-                containerColor = MaterialTheme.colorScheme.surface) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        FieldLabel(label, sub)
+        Box {
+            Row(Modifier.fillMaxWidth().height(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(1.dp, WifiBlue, RoundedCornerShape(12.dp))
+                    .clickable { open = true }
+                    .padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(value, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(hintInside, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.5.sp, maxLines = 1)
+                    Icon(Icons.Filled.KeyboardArrowDown, null, tint = WifiBlue,
+                        modifier = Modifier.size(22.dp))
+                }
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false },
+                containerColor = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth(0.82f)) {
                 options.forEach { opt ->
                     DropdownMenuItem(
-                        text = { Text(opt, fontWeight = if (opt == value)
-                            FontWeight.Bold else FontWeight.Normal,
+                        text = { Text(opt, fontSize = 16.sp,
+                            fontWeight = if (opt == value) FontWeight.Bold else FontWeight.Normal,
                             color = if (opt == value) WifiBlue
-                            else MaterialTheme.colorScheme.onSurface) },
+                                    else MaterialTheme.colorScheme.onSurface) },
                         onClick = { onPick(opt); open = false })
                 }
             }
@@ -64,35 +86,49 @@ fun PrettyDropdown(label: String, hint: String, value: String, options: List<Str
 
 @Composable
 fun PrettyField(label: String, value: String, onChange: (String) -> Unit,
-                password: Boolean = false, placeholder: String = "") {
+                password: Boolean = false, placeholder: String = "",
+                trailingLabel: String = "") {
     var show by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-        OutlinedTextField(value, onChange, singleLine = true,
-            placeholder = { if (placeholder.isNotEmpty()) Text(placeholder) },
-            visualTransformation = if (password && !show)
-                PasswordVisualTransformation() else VisualTransformation.None,
-            keyboardOptions = KeyboardOptions(keyboardType =
-                if (password) KeyboardType.Password else KeyboardType.Text),
-            trailingIcon = if (password) ({ IconButton(onClick = { show = !show }) {
-                Icon(if (show) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                    stringResource(R.string.show_password), tint = WifiBlue) } }) else null,
-            shape = RoundedCornerShape(16.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                focusedBorderColor = WifiBlue,
-                unfocusedBorderColor = Color.Transparent),
-            modifier = Modifier.fillMaxWidth())
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        FieldLabel(label)
+        Row(Modifier.fillMaxWidth().height(42.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Box(Modifier.weight(1f)) {
+                if (value.isEmpty() && placeholder.isNotEmpty())
+                    Text(placeholder, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 15.sp, maxLines = 1)
+                BasicTextField(value, onChange, singleLine = true,
+                    visualTransformation = if (password && !show)
+                        PasswordVisualTransformation() else VisualTransformation.None,
+                    keyboardOptions = KeyboardOptions(keyboardType =
+                        if (password) KeyboardType.Password else KeyboardType.Text),
+                    textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 17.sp, fontWeight = FontWeight.Bold),
+                    cursorBrush = SolidColor(WifiBlue),
+                    modifier = Modifier.fillMaxWidth())
+            }
+            if (password) Text(stringResource(if (show) R.string.hide_password
+                                               else R.string.show_password),
+                color = WifiBlue, fontWeight = FontWeight.Bold, fontSize = 13.5.sp,
+                modifier = Modifier.clickable { show = !show }.padding(start = 12.dp))
+            else if (trailingLabel.isNotEmpty())
+                Text(trailingLabel, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                    modifier = Modifier.padding(start = 12.dp))
+        }
     }
 }
 
 @Composable
 private fun SectionCard(content: @Composable ColumnScope.() -> Unit) {
-    Card(shape = RoundedCornerShape(24.dp),
+    Card(shape = RoundedCornerShape(22.dp), elevation = CardDefaults.cardElevation(0.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.fillMaxWidth().padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 19.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp), content = content)
     }
 }
 
@@ -112,81 +148,111 @@ fun WifiSettingsScreen(initial: WifiSettings, busy: Boolean, message: String?,
         power = power, hideSsid = hide, maxClients = maxClients)
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        LazyColumn(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        LazyColumn(Modifier.fillMaxSize().safeDrawingPadding()
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(15.dp),
+            contentPadding = PaddingValues(top = 24.dp, bottom = 24.dp)) {
             item {
-                Row(verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    IconButton(onClick = onBack,
-                        modifier = Modifier.clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surface)) {
-                        Icon(Icons.Filled.ArrowBack, stringResource(R.string.back), tint = WifiBlue)
-                    }
-                    Column {
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween,
+                    Alignment.CenterVertically) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(stringResource(R.string.wifi_settings),
-                            fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                            fontSize = 25.sp, lineHeight = 32.sp,
+                            fontWeight = FontWeight.Bold)
                         Text(stringResource(R.string.wifi_subtitle),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 14.5.sp)
+                    }
+                    IconButton(onClick = onBack,
+                        modifier = Modifier.size(36.dp).clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surface)) {
+                        Icon(Icons.Filled.ArrowBack, stringResource(R.string.back),
+                            tint = WifiBlue, modifier = Modifier.size(20.dp))
                     }
                 }
             }
             item { SectionCard {
-                PrettyField(stringResource(R.string.ssid), ssid, { ssid = it })
+                PrettyField(stringResource(R.string.ssid), ssid, { ssid = it },
+                    trailingLabel = "SSID")
                 PrettyField(stringResource(R.string.wifi_password), pass, { pass = it },
-                    password = true, placeholder = stringResource(R.string.keep_password))
+                    password = true, placeholder = "••••••••••")
             } }
             item { SectionCard {
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween,
+                    Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(stringResource(R.string.hide_ssid),
-                            fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            fontWeight = FontWeight.Bold, fontSize = 17.sp)
                         Text(stringResource(R.string.hide_ssid_hint),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.5.sp, lineHeight = 18.sp)
                     }
                     Switch(checked = hide, onCheckedChange = { hide = it },
-                        colors = SwitchDefaults.colors(checkedTrackColor = WifiBlue))
+                        colors = SwitchDefaults.colors(checkedTrackColor = WifiBlue,
+                            checkedThumbColor = Color.White,
+                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            uncheckedBorderColor = Color.Transparent))
                 }
             } }
             item { SectionCard {
                 PrettyDropdown(stringResource(R.string.channel_label),
-                    stringResource(R.string.channel_hint, initial.channel), channel,
+                    stringResource(R.string.channel_hint, initial.channel),
+                    stringResource(R.string.channel_inside), channel,
                     listOf("Auto") + (1..13).map { it.toString() }) { channel = it }
             } }
             item { SectionCard {
                 PrettyDropdown(stringResource(R.string.power_label),
-                    stringResource(R.string.power_hint), power,
+                    stringResource(R.string.power_hint),
+                    stringResource(R.string.power_inside), power,
                     listOf("25%", "50%", "75%", "100%")) { power = it }
                 PrettyDropdown(stringResource(R.string.mode_label),
-                    stringResource(R.string.mode_hint, initial.mode), mode,
+                    stringResource(R.string.mode_hint, initial.mode),
+                    stringResource(R.string.mode_inside), mode,
                     listOf("802.11b/g/n", "802.11b/g", "802.11g", "802.11b")) { mode = it }
             } }
             item { SectionCard {
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween,
+                    Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(stringResource(R.string.max_clients),
-                            fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            fontWeight = FontWeight.Bold, fontSize = 17.sp)
                         Text(stringResource(R.string.max_clients_hint),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.5.sp, lineHeight = 18.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clip(RoundedCornerShape(50))
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.width(98.dp).height(34.dp)
+                            .clip(RoundedCornerShape(50))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(horizontal = 6.dp)) {
-                        TextButton(onClick = { if (maxClients > 1) maxClients-- }) {
-                            Text("−", fontSize = 20.sp, color = WifiBlue) }
-                        Text("$maxClients", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        TextButton(onClick = { if (maxClients < 64) maxClients++ }) {
-                            Text("+", fontSize = 20.sp, color = WifiBlue) }
+                            .padding(horizontal = 14.dp)) {
+                        Text("−", fontSize = 20.sp, color = WifiBlue,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable {
+                                if (maxClients > 1) maxClients-- })
+                        Text("$maxClients", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text("+", fontSize = 20.sp, color = WifiBlue,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable {
+                                if (maxClients < 64) maxClients++ })
                     }
                 }
             } }
             item {
-                Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(
-                    containerColor = WifiBlue.copy(alpha = 0.14f))) {
-                    Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                val dark = MaterialTheme.colorScheme.background == Color(0xFF0B0B10)
+                Card(shape = RoundedCornerShape(18.dp),
+                    elevation = CardDefaults.cardElevation(0.dp),
+                    colors = CardDefaults.cardColors(containerColor =
+                        if (dark) Color(0xFF142440) else Color(0xFFDBEAFE))) {
+                    Row(Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Info, null, tint = WifiBlue)
-                        Text(stringResource(R.string.apply_note), lineHeight = 21.sp)
+                        Icon(Icons.Filled.Info, null, tint = WifiBlue,
+                            modifier = Modifier.size(22.dp))
+                        Text(stringResource(R.string.apply_note),
+                            fontSize = 14.5.sp, lineHeight = 21.sp)
                     }
                 }
             }
@@ -194,22 +260,22 @@ fun WifiSettingsScreen(initial: WifiSettings, busy: Boolean, message: String?,
                 Text(if (message == "OK") stringResource(R.string.applied_ok)
                      else stringResource(R.string.apply_failed, message),
                     color = if (message == "OK") com.datapulse.app.ui.theme.DataGreen
-                            else MaterialTheme.colorScheme.error, lineHeight = 21.sp)
+                            else MaterialTheme.colorScheme.error,
+                    fontSize = 14.sp, lineHeight = 20.sp)
             }
             item {
                 Button(onClick = { confirm = true }, enabled = !busy && ssid.isNotBlank(),
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(50), elevation = ButtonDefaults.buttonElevation(0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = WifiBlue),
-                    modifier = Modifier.fillMaxWidth().height(54.dp)) {
+                    modifier = Modifier.fillMaxWidth().height(48.dp)) {
                     if (busy) {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp,
                             color = Color.White)
                         Spacer(Modifier.width(10.dp))
                     }
                     Text(stringResource(if (busy) R.string.applying else R.string.apply_changes),
-                        fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 }
-                Spacer(Modifier.height(20.dp))
             }
         }
     }
