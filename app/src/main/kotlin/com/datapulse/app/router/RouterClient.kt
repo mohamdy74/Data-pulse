@@ -91,6 +91,7 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
             Regex("""content=["']([^"']+)["'][^>]*name=["']csrf_token["']"""),
             Regex(""""csrf_token"\s*:\s*"([^"]+)""""))
         // One shared pool: creating threads every 3s refresh caused jank.
+        var counterPath: String = ""
         val pool: java.util.concurrent.ExecutorService =
             java.util.concurrent.Executors.newFixedThreadPool(5)
         val cachedFactory: SSLSocketFactory by lazy {
@@ -203,54 +204,51 @@ class RouterClient(private val ip: String, cachedEndpoint: String = "",
         }.sortedByDescending { it.active }
     }
 
-    /** WAN byte counter from statistics candidates; first parseable wins. */
+    /** WAN byte counter; HG-style PascalCase endpoints first, winner cached
+     *  so 3s refresh hits one path instead of probing twenty. */
     private fun fetchCounter(): Pair<Long, Long>? {
         val paths = listOf(
-            "/api/ntwk/wan_statistics", "/api/ntwk/statistics", "/api/system/statistics",
-            "/api/ntwk/WanStatistics", "/api/ntwk/wan_info", "/api/ntwk/wan",
-            "/api/ntwk/statistics_info", "/api/system/statistics_info",
-            "/api/ntwk/interface_statistics", "/api/ntwk/lan_statistics",
-            "/api/ntwk/wlan_statistics", "/api/ntwk/dsl_statistics",
-            "/api/ntwk/waninfo", "/api/ntwk/WanInfo", "/api/ntwk/internet_status",
-            "/api/system/internet_status", "/api/ntwk/pppoe_info",
-            "/api/ntwk/wan_status", "/api/system/wan_status",
-            "/api/ntwk/traffic_statistics", "/api/system/traffic_statistics",
+            "/api/ntwk/WanStatistics", "/api/ntwk/Statistics",
+            "/api/system/Statistics", "/api/ntwk/WlanStatistics",
+            "/api/ntwk/LanStatistics", "/api/ntwk/InterfaceStatistics",
+            "/api/ntwk/wan_statistics", "/api/ntwk/statistics",
+            "/api/system/statistics", "/api/ntwk/wan_info",
+            "/api/ntwk/WanInfo", "/api/ntwk/internet_status",
+            "/api/ntwk/traffic_statistics", "/api/monitoring/traffic-statistics",
         )
-        for (p in paths) {
-            val raw = runCatching { request(p) }.getOrNull() ?: continue
-            findCounter(raw)?.let { return it }
+        val ordered = if (counterPath.isNotBlank())
+            listOf(counterPath) + paths.filter { it != counterPath } else paths
+        for (path in ordered) {
+            val raw = runCatching { request(path) }.getOrNull() ?: continue
+            if (lastStatus !in 200..299) continue
+            findCounter(raw)?.let { counterPath = path; return it }
         }
         return null
     }
 
     private fun findCounter(raw: String): Pair<Long, Long>? {
-        val objs = mutableListOf<JSONObject>()
-        runCatching { JSONObject(raw) }.getOrNull()?.let { objs.add(it) }
-        runCatching { JSONArray(raw) }.getOrNull()?.let { a ->
-            for (i in 0 until a.length()) a.optJSONObject(i)?.let { objs.add(it) }
-        }
+        val objs = objsOf(raw)
         var rx = 0L; var tx = 0L; var found = false
-        fun scan(o: JSONObject) {
+        for (o in objs) {
             val keys = o.keys()
             while (keys.hasNext()) {
                 val k = keys.next(); val v = o.opt(k)
-                if (v is JSONObject) scan(v)
-                else if (v is JSONArray) for (i in 0 until v.length())
-                    v.optJSONObject(i)?.let { scan(it) }
-                else {
-                    val n = (v as? Number)?.toLong()
-                        ?: v?.toString()?.toLongOrNull() ?: continue
-                    val lk = k.lowercase()
-                    val isBytes = "byte" in lk || "octet" in lk
-                    if (isBytes && ("receiv" in lk || "down" in lk || "rx" in lk || "in" == lk.takeLast(2))) { rx += n; found = true }
-                    if (isBytes && ("sent" in lk || "up" in lk || "tx" in lk)) { tx += n; found = true }
-                }
+                if (v is JSONObject || v is JSONArray) continue
+                val n = (v as? Number)?.toLong()
+                    ?: v?.toString()?.toLongOrNull() ?: continue
+                if (n <= 0) continue
+                val lk = k.lowercase()
+                if ("rate" in lk || "speed" in lk || "packet" in lk || "error" in lk) continue
+                val isCounter = "byte" in lk || "octet" in lk ||
+                    lk in listOf("totaldownload","totalupload","currentdownload","currentupload",
+                                 "download","upload","rx","tx","received","sent")
+                if (!isCounter) continue
+                if ("receiv" in lk || "download" in lk || "down" in lk || lk == "rx" || "rx" in lk) { rx += n; found = true }
+                else if ("sent" in lk || "upload" in lk || "up" in lk || lk == "tx" || "tx" in lk) { tx += n; found = true }
             }
         }
-        objs.forEach { scan(it) }
         return if (found && rx + tx > 0) rx to tx else null
     }
-
 
     private fun objsOf(raw: String): List<JSONObject> {
         val out = mutableListOf<JSONObject>()
