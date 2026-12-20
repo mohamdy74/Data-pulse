@@ -139,6 +139,7 @@ fun PrettyField(
     password: Boolean = false,
     placeholder: String = "",
     trailingLabel: String = "",
+    enabled: Boolean = true,
 ) {
     var show by remember { mutableStateOf(false) }
     var lastVisible by remember { mutableStateOf(false) }
@@ -171,6 +172,7 @@ fun PrettyField(
                 BasicTextField(
                     value = value,
                     onValueChange = onChange,
+                    enabled = enabled,
                     singleLine = true,
                     visualTransformation = when {
                         !password || show -> VisualTransformation.None

@@ -11,10 +11,27 @@ import java.time.ZoneId
 data class UsagePair(val todayBytes: Long, val monthBytes: Long)
 data class DailyUsagePoint(val dayLabel: String, val bytes: Long)
 
+/**
+ * Delta for a uint32 byte counter (HG630 wan_st wraps at 4 GiB per direction).
+ * Decrease without reboot = wrap; decrease with reboot (uptime went backwards) = counter
+ * restarted at boot, so current value is the traffic since boot.
+ */
+object CounterDelta {
+    private const val UINT32 = 4294967296L
+    fun delta(last: Long, current: Long, rebooted: Boolean): Long = when {
+        current >= last -> current - last
+        rebooted -> current
+        last < UINT32 -> (UINT32 - last) + current
+        else -> current
+    }
+}
+
 /** Home usage accumulated from router WAN counter deltas + 7-day daily history; skips redundant disk writes. */
 class HomeUsageStore(context: Context) {
     private val prefs = context.getSharedPreferences("home_usage", Context.MODE_PRIVATE)
-    @Volatile private var lastCounterCache: Long? = null
+    @Volatile private var lastRxCache: Long? = null
+    @Volatile private var lastTxCache: Long? = null
+    @Volatile private var lastUptimeCache: Long? = null
     @Volatile private var lastDayCache: String? = null
     @Volatile private var lastMonthCache: String? = null
     @Volatile private var todayBytesCache: Long = 0L
@@ -25,8 +42,12 @@ class HomeUsageStore(context: Context) {
         if (loaded) return
         synchronized(this) {
             if (loaded) return
-            if (prefs.contains("lastCounter")) {
-                lastCounterCache = prefs.getLong("lastCounter", -1L)
+            // Old builds stored a single "lastCounter" (receive only, send was missed);
+            // it cannot seed rx/tx deltas, so first new reading is baseline only.
+            if (prefs.contains("lastRx")) {
+                lastRxCache = prefs.getLong("lastRx", -1L)
+                lastTxCache = prefs.getLong("lastTx", -1L)
+                lastUptimeCache = prefs.getLong("lastUptime", -1L).takeIf { it >= 0L }
                 lastDayCache = prefs.getString("day", "")
                 lastMonthCache = prefs.getString("month", "")
                 todayBytesCache = prefs.getLong("today", 0L)
@@ -36,29 +57,37 @@ class HomeUsageStore(context: Context) {
         }
     }
 
-    fun record(counterBytes: Long?): UsagePair? {
+    fun record(rxBytes: Long?, txBytes: Long?, uptimeSec: Long? = null): UsagePair? {
         ensureLoaded()
-        if (counterBytes == null) return current()
+        if (rxBytes == null || txBytes == null) return current()
         val today = LocalDate.now().toString()
         val month = today.substring(0, 7)
-        val last = lastCounterCache
-        if (last != null && last == counterBytes && lastDayCache == today && lastMonthCache == month) {
+        val lastRx = lastRxCache
+        val lastTx = lastTxCache
+        if (lastRx == rxBytes && lastTx == txBytes && lastDayCache == today && lastMonthCache == month) {
             return UsagePair(todayBytesCache, monthBytesCache)
         }
         var todayBytes = if (lastDayCache == today) todayBytesCache else 0L
         var monthBytes = if (lastMonthCache == month) monthBytesCache else 0L
-        if (last != null && last >= 0L) {
-            val delta = if (counterBytes >= last) counterBytes - last else counterBytes
+        if (lastRx != null && lastTx != null && lastRx >= 0L && lastTx >= 0L) {
+            val rebooted = uptimeSec != null && lastUptimeCache != null && uptimeSec < lastUptimeCache!!
+            val delta = CounterDelta.delta(lastRx, rxBytes, rebooted) +
+                CounterDelta.delta(lastTx, txBytes, rebooted)
             todayBytes += delta
             monthBytes += delta
         }
-        lastCounterCache = counterBytes
+        lastRxCache = rxBytes
+        lastTxCache = txBytes
+        if (uptimeSec != null) lastUptimeCache = uptimeSec
         lastDayCache = today
         lastMonthCache = month
         todayBytesCache = todayBytes
         monthBytesCache = monthBytes
         prefs.edit()
-            .putLong("lastCounter", counterBytes)
+            .putLong("lastRx", rxBytes)
+            .putLong("lastTx", txBytes)
+            .putLong("lastUptime", lastUptimeCache ?: -1L)
+            .remove("lastCounter")
             .putString("day", today)
             .putString("month", month)
             .putLong("today", todayBytes)
@@ -81,7 +110,7 @@ class HomeUsageStore(context: Context) {
     }
 
     private fun current(): UsagePair? =
-        if (lastCounterCache != null) UsagePair(todayBytesCache, monthBytesCache) else null
+        if (lastRxCache != null) UsagePair(todayBytesCache, monthBytesCache) else null
 }
 
 /** Phone usage via NetworkStatsManager; needs Usage Access granted by the user. */

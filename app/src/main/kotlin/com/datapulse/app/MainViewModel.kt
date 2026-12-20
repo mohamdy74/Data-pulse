@@ -2,11 +2,13 @@ package com.datapulse.app
 
 import android.app.Application
 import android.net.TrafficStats
+import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.datapulse.app.router.BackgroundMonitorWorker
 import com.datapulse.app.router.ChannelAdvice
+import com.datapulse.app.router.CounterDelta
 import com.datapulse.app.router.ChannelAdvisor
 import com.datapulse.app.router.DailyUsagePoint
 import com.datapulse.app.router.Dashboard
@@ -38,11 +40,13 @@ import com.datapulse.app.widget.DataPulseWidget
 import com.datapulse.app.router.QuotaStore
 import com.datapulse.app.router.RouterClient
 import com.datapulse.app.router.RouterResult
+import com.datapulse.app.router.RouterPingResult
+import com.datapulse.app.router.RouterTraceResult
+import com.datapulse.app.router.NeighborAp
 import com.datapulse.app.router.SecureStore
 import com.datapulse.app.router.UsagePair
 import com.datapulse.app.router.WifiSettings
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -85,6 +89,9 @@ data class MainUiState(
     val bgMonitorEnabled: Boolean = false,
     val rebootBusy: Boolean = false,
     val rebootMsg: String? = null,
+    val backupBusy: Boolean = false,
+    val backupMsg: String? = null,
+    val logsExportMsg: String? = null,
     val disconnects: List<DisconnectEvent> = emptyList(),
     val peakToday: PeakToday? = null,
     val profiles: List<RouterProfile> = emptyList(),
@@ -97,6 +104,29 @@ data class MainUiState(
     val speedTestBusy: Boolean = false,
     val speedTestError: Boolean = false,
     val dnsMsg: String? = null,
+    val dslBusy: Boolean = false,
+    val dslMsg: String? = null,
+    val parentalBusy: Boolean = false,
+    val parentalMsg: String? = null,
+    val securityBusy: Boolean = false,
+    val securityMsg: String? = null,
+    val forwardingBusy: Boolean = false,
+    val forwardingMsg: String? = null,
+    val routingBusy: Boolean = false,
+    val routingMsg: String? = null,
+    val servicesBusy: Boolean = false,
+    val servicesMsg: String? = null,
+    val shareBusy: Boolean = false,
+    val shareMsg: String? = null,
+    val vpnBusy: Boolean = false,
+    val vpnMsg: String? = null,
+    val diagBusy: Boolean = false,
+    val diagPing: RouterPingResult? = null,
+    val diagTrace: RouterTraceResult? = null,
+    val neighborAps: List<NeighborAp>? = null,
+    val diagMsg: String? = null,
+    val adminPwdBusy: Boolean = false,
+    val adminPwdMsg: String? = null,
     val updateInfo: UpdateInfo? = null,
     val updateProgress: Int? = null,
     val updateFile: File? = null,
@@ -142,6 +172,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var lastCounter: Triple<Long, Long, Long>? = null
     @Volatile private var phoneUsageAt: Long = 0L
     @Volatile private var pollingInFlight: Boolean = false
+    @Volatile private var pendingManualRefresh: Boolean = false
     @Volatile private var consecutiveFailures: Int = 0
     @Volatile private var speedVersion: Long = 0L
 
@@ -250,9 +281,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun connect(ip: String, user: String, pass: String, save: Boolean, userInitiated: Boolean) {
         val nowReq = System.currentTimeMillis()
-        if (userInitiated && nowReq - lastManualRefreshAt < 1_500L && _uiState.value.dashboard != null) return
+        // Debounce only when there is nothing to fix; a reload tapped while
+        // Wi-Fi details are missing must always go through.
+        if (userInitiated && nowReq - lastManualRefreshAt < 1_500L &&
+            _uiState.value.dashboard?.wifi != null) return
         if (userInitiated) lastManualRefreshAt = nowReq
-        if (pollingInFlight) return
+        if (pollingInFlight) {
+            // Queue instead of dropping: a reload during a slow poll used to
+            // vanish, so the button looked dead.
+            if (userInitiated) {
+                pendingManualRefresh = true
+                _uiState.update { it.copy(manualRefreshing = true) }
+            }
+            return
+        }
         pollingInFlight = true
         if (userInitiated) {
             _uiState.update { it.copy(manualRefreshing = true, error = null, savedIp = ip, savedUser = user) }
@@ -272,11 +314,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     activeTab == 0 -> FetchMode.HOME
                     else -> FetchMode.ALL
                 }
-                val r = activeClient.fetch(user, pass, mode)
+                val r = activeClient.fetch(user, pass, mode, forceWifi = userInitiated)
                 if (r is RouterResult.Ok) {
                     if (save) store.save(ip, user, pass)
                     val now = System.currentTimeMillis()
-                    val home = homeUsageStore.record(r.dashboard.wanCounterBytes)
+                    val home = homeUsageStore.record(r.dashboard.wanRxBytes, r.dashboard.wanTxBytes, r.dashboard.uptimeSec)
                     val phoneUpdated = now - phoneUsageAt > 60_000L
                     val phone = if (phoneUpdated) {
                         PhoneUsage.read(getApplication()).also { phoneUsageAt = now }
@@ -288,8 +330,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         lastCounter?.let { (prx, ptx, pt) ->
                             val sec = (now - pt) / 1000.0
                             if (sec > 0.5) {
-                                val d = ((rx - prx).coerceAtLeast(0L) * 8.0 / sec) / 1e6
-                                val u = ((tx - ptx).coerceAtLeast(0L) * 8.0 / sec) / 1e6
+                                val d = (CounterDelta.delta(prx, rx, rebooted = false) * 8.0 / sec) / 1e6
+                                val u = (CounterDelta.delta(ptx, tx, rebooted = false) * 8.0 / sec) / 1e6
                                 routerSpeed = d to u
                             }
                         }
@@ -326,7 +368,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     outcome.routerSpeed?.let { (d, u) -> pushSpeed(d, u) }
                     _uiState.update { s ->
                         val stale = outcome.dashboard.devices.isEmpty() && !s.dashboard?.devices.isNullOrEmpty()
-                        val mergedDash = if (stale) outcome.dashboard.copy(devices = s.dashboard!!.devices) else outcome.dashboard
+                        // A transient Wi-Fi read failure must not wipe settings
+                        // that were on screen a second ago.
+                        val keepWifi = outcome.dashboard.wifi == null && s.dashboard?.wifi != null
+                        val mergedDash = outcome.dashboard.copy(
+                            devices = if (stale) s.dashboard!!.devices else outcome.dashboard.devices,
+                            wifi = if (keepWifi) s.dashboard!!.wifi else outcome.dashboard.wifi,
+                            ssid = if (keepWifi) s.dashboard!!.ssid else outcome.dashboard.ssid,
+                            channel = if (keepWifi) s.dashboard!!.channel else outcome.dashboard.channel,
+                            wifiMode = if (keepWifi) s.dashboard!!.wifiMode else outcome.dashboard.wifiMode,
+                        )
                         val nextDash = if (s.dashboard == null || !mergedDash.sameDisplayData(s.dashboard)) {
                             mergedDash
                         } else s.dashboard
@@ -358,6 +409,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                 }
+            }
+            if (pendingManualRefresh) {
+                pendingManualRefresh = false
+                lastManualRefreshAt = 0L
+                connectSaved(userInitiated = true)
             }
         }
     }
@@ -513,6 +569,78 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun runRouterPing(host: String) {
+        if (_uiState.value.diagBusy) return
+        _uiState.update { it.copy(diagBusy = true, diagMsg = null) }
+        viewModelScope.launch {
+            val (res, err) = withContext(Dispatchers.IO) {
+                val pass = store.password(); val c = client
+                if (pass == null || c == null) null to "login required"
+                else c.runRouterPing(store.user(), pass, host)
+            }
+            _uiState.update { it.copy(diagBusy = false, diagPing = res ?: it.diagPing, diagMsg = err) }
+        }
+    }
+
+    fun runRouterTraceroute(host: String) {
+        if (_uiState.value.diagBusy) return
+        _uiState.update { it.copy(diagBusy = true, diagMsg = null) }
+        viewModelScope.launch {
+            val (res, err) = withContext(Dispatchers.IO) {
+                val pass = store.password(); val c = client
+                if (pass == null || c == null) null to "login required"
+                else c.runRouterTraceroute(store.user(), pass, host)
+            }
+            _uiState.update { it.copy(diagBusy = false, diagTrace = res ?: it.diagTrace, diagMsg = err) }
+        }
+    }
+
+    fun loadNeighborAps() {
+        if (_uiState.value.diagBusy) return
+        _uiState.update { it.copy(diagBusy = true, diagMsg = null) }
+        viewModelScope.launch {
+            val (res, err) = withContext(Dispatchers.IO) {
+                val pass = store.password(); val c = client
+                if (pass == null || c == null) null to "login required"
+                else c.fetchNeighborAps(store.user(), pass)
+            }
+            _uiState.update { it.copy(diagBusy = false, neighborAps = res ?: it.neighborAps, diagMsg = err) }
+        }
+    }
+
+    /**
+     * Changes the router admin password (HAR 2026-12-21 Account Management).
+     * The encrypted saved login (and any matching profile password) is
+     * updated ONLY after RouterClient verifies a fresh login with the new
+     * password, so a failed/ambiguous change never strands the app with a
+     * password the router does not accept. adminPwdMsg = "OK" or an error.
+     */
+    fun changeAdminPassword(current: String, new: String, confirm: String) {
+        if (_uiState.value.adminPwdBusy) return
+        _uiState.update { it.copy(adminPwdBusy = true, adminPwdMsg = null) }
+        viewModelScope.launch {
+            val err = withContext(Dispatchers.IO) {
+                val saved = store.password()
+                val activeClient = client
+                if (saved == null || activeClient == null) "login required"
+                else {
+                    val result = activeClient.changeAdminPassword(
+                        store.user(), saved, current, new, confirm,
+                    )
+                    if (result == null) {
+                        store.save(store.ip(), store.user(), new)
+                        profilesStore.loadAll()
+                            .filter { it.ip == store.ip() && it.user == store.user() }
+                            .forEach { store.saveProfilePassword(it.id, new) }
+                    }
+                    result
+                }
+            }
+            _uiState.update { it.copy(adminPwdBusy = false, adminPwdMsg = err ?: "OK") }
+            if (err == null) connectSaved(userInitiated = true)
+        }
+    }
+
     fun setBgMonitor(enabled: Boolean) {
         _uiState.update { it.copy(bgMonitorEnabled = enabled) }
         viewModelScope.launch(Dispatchers.IO) {
@@ -536,6 +664,63 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearRebootMsg() { _uiState.update { it.copy(rebootMsg = null) } }
+
+    /**
+     * Downloads the router config backup and writes it ONLY to the SAF
+     * destination the user just picked. The file holds full router settings
+     * incl. secrets: never cached, shared, or logged. backupMsg = "OK:<KB>".
+     */
+    fun downloadConfigBackup(uri: Uri) {
+        if (_uiState.value.backupBusy) return
+        _uiState.update { it.copy(backupBusy = true, backupMsg = null) }
+        viewModelScope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                val pass = store.password()
+                val activeClient = client
+                if (pass == null || activeClient == null) "login required"
+                else {
+                    val (backup, err) = activeClient.downloadConfigBackup(store.user(), pass)
+                    when {
+                        backup == null -> err ?: "backup failed"
+                        else -> runCatching {
+                            val out = getApplication<Application>().contentResolver
+                                .openOutputStream(uri, "wt") ?: error("cannot open destination")
+                            out.use { it.write(backup.bytes) }
+                            "OK:${(backup.bytes.size + 1023) / 1024}"
+                        }.getOrElse { "write: " + (it.message ?: it.javaClass.simpleName) }
+                    }
+                }
+            }
+            _uiState.update { it.copy(backupBusy = false, backupMsg = msg) }
+        }
+    }
+
+    /**
+     * Writes the already-redacted log entries (MAC/IP/hostnames removed at
+     * parse time in RouterClient) to the SAF destination the user picked.
+     * The router's raw /api/system/syslog export is deliberately never used.
+     */
+    fun exportRedactedLogs(uri: Uri) {
+        val entries = _uiState.value.dashboard?.logs?.entries.orEmpty()
+        if (entries.isEmpty()) {
+            _uiState.update { it.copy(logsExportMsg = "no logs loaded") }
+            return
+        }
+        viewModelScope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                runCatching {
+                    val text = entries.joinToString("\n") {
+                        "${it.date} | ${it.type} | ${it.level} | ${it.content}"
+                    }
+                    val out = getApplication<Application>().contentResolver
+                        .openOutputStream(uri, "wt") ?: error("cannot open destination")
+                    out.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                    "OK:${entries.size}"
+                }.getOrElse { "write: " + (it.message ?: it.javaClass.simpleName) }
+            }
+            _uiState.update { it.copy(logsExportMsg = msg) }
+        }
+    }
 
     fun clearRouterCache() {
         viewModelScope.launch(Dispatchers.IO) {
@@ -635,6 +820,160 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearDnsMsg() { _uiState.update { it.copy(dnsMsg = null) } }
+
+    fun applyDslProfile(profile: String) = applyDsl { c, u, pw -> c.setDslProfile(u, pw, profile) }
+    fun applyDslMode(mode: String) = applyDsl { c, u, pw -> c.setDslMode(u, pw, mode) }
+
+    private fun applyDsl(block: suspend (RouterClient, String, String) -> String?) {
+        if (_uiState.value.dslBusy) return
+        _uiState.update { it.copy(dslBusy = true, dslMsg = null) }
+        viewModelScope.launch {
+            val err = withContext(Dispatchers.IO) {
+                val pass = store.password()
+                val activeClient = client
+                if (pass == null || activeClient == null) "login required"
+                else block(activeClient, store.user(), pass)
+            }
+            _uiState.update { it.copy(dslBusy = false, dslMsg = err ?: "OK") }
+        }
+    }
+
+    fun clearDslMsg() { _uiState.update { it.copy(dslMsg = null) } }
+
+    fun addUrlFilter(domain: String) = applyParental { c, u, pw -> c.addUrlFilter(u, pw, domain) }
+    fun enableAllUrlFilters() = applyParental { c, u, pw -> c.enableAllUrlFilters(u, pw) }
+
+    private fun applyParental(block: suspend (RouterClient, String, String) -> String?) {
+        if (_uiState.value.parentalBusy) return
+        _uiState.update { it.copy(parentalBusy = true, parentalMsg = null) }
+        viewModelScope.launch {
+            val err = withContext(Dispatchers.IO) {
+                val pass = store.password()
+                val activeClient = client
+                if (pass == null || activeClient == null) "login required"
+                else block(activeClient, store.user(), pass)
+            }
+            _uiState.update { it.copy(parentalBusy = false, parentalMsg = err ?: "OK") }
+            if (err == null) connectSaved(userInitiated = true)
+        }
+    }
+
+    fun applyFirewallLevel(level: String) = applySecurity { c, u, pw -> c.setFirewallLevel(u, pw, level) }
+    fun enableFloodProtection(key: String) = applySecurity { c, u, pw -> c.enableFloodProtection(u, pw, key) }
+    fun disableDmz() = applySecurity { c, u, pw -> c.disableDmz(u, pw) }
+
+    private fun applySecurity(block: suspend (RouterClient, String, String) -> String?) {
+        if (_uiState.value.securityBusy) return
+        _uiState.update { it.copy(securityBusy = true, securityMsg = null) }
+        viewModelScope.launch {
+            val err = withContext(Dispatchers.IO) {
+                val pass = store.password()
+                val activeClient = client
+                if (pass == null || activeClient == null) "login required"
+                else block(activeClient, store.user(), pass)
+            }
+            _uiState.update { it.copy(securityBusy = false, securityMsg = err ?: "OK") }
+            if (err == null) connectSaved(userInitiated = true)
+        }
+    }
+
+    fun disableForwardingRule(kind: String, id: String) =
+        applyForwarding { c, u, pw -> c.disableForwardingRule(u, pw, kind, id) }
+    fun disableAlg(key: String) = applyForwarding { c, u, pw -> c.disableAlg(u, pw, key) }
+
+    fun deleteStaticRoute(id: String) =
+        applyRouting { c, u, pw -> c.deleteStaticRoute(u, pw, id) }
+    fun disableRip(id: String) = applyRouting { c, u, pw -> c.disableRip(u, pw, id) }
+
+    private fun applyRouting(block: suspend (RouterClient, String, String) -> String?) {
+        if (_uiState.value.routingBusy) return
+        _uiState.update { it.copy(routingBusy = true, routingMsg = null) }
+        viewModelScope.launch {
+            val err = withContext(Dispatchers.IO) {
+                val pass = store.password()
+                val activeClient = client
+                if (pass == null || activeClient == null) "login required"
+                else block(activeClient, store.user(), pass)
+            }
+            _uiState.update { it.copy(routingBusy = false, routingMsg = err ?: "OK") }
+            if (err == null) connectSaved(userInitiated = true)
+        }
+    }
+
+    private fun applyForwarding(block: suspend (RouterClient, String, String) -> String?) {
+        if (_uiState.value.forwardingBusy) return
+        _uiState.update { it.copy(forwardingBusy = true, forwardingMsg = null) }
+        viewModelScope.launch {
+            val err = withContext(Dispatchers.IO) {
+                val pass = store.password()
+                val activeClient = client
+                if (pass == null || activeClient == null) "login required"
+                else block(activeClient, store.user(), pass)
+            }
+            _uiState.update { it.copy(forwardingBusy = false, forwardingMsg = err ?: "OK") }
+            if (err == null) connectSaved(userInitiated = true)
+        }
+    }
+
+    fun disableDdns() = applyServices { c, u, pw -> c.disableDdns(u, pw) }
+    fun enableSntp() = applyServices { c, u, pw -> c.enableSntp(u, pw) }
+    fun setSntpCairo() = applyServices { c, u, pw -> c.setSntpCairo(u, pw) }
+    fun disableMulticastProxy(key: String) =
+        applyServices { c, u, pw -> c.disableMulticastProxy(u, pw, key) }
+
+    private fun applyServices(block: suspend (RouterClient, String, String) -> String?) {
+        if (_uiState.value.servicesBusy) return
+        _uiState.update { it.copy(servicesBusy = true, servicesMsg = null) }
+        viewModelScope.launch {
+            val err = withContext(Dispatchers.IO) {
+                val pass = store.password()
+                val activeClient = client
+                if (pass == null || activeClient == null) "login required"
+                else block(activeClient, store.user(), pass)
+            }
+            _uiState.update { it.copy(servicesBusy = false, servicesMsg = err ?: "OK") }
+            if (err == null) connectSaved(userInitiated = true)
+        }
+    }
+
+    fun disableFtpShare() = applyShare { c, u, pw -> c.disableFtpShare(u, pw) }
+    fun disableUsbAccount(id: String) =
+        applyShare { c, u, pw -> c.disableUsbAccount(u, pw, id) }
+    fun disableDlna() = applyShare { c, u, pw -> c.disableDlna(u, pw) }
+
+    private fun applyShare(block: suspend (RouterClient, String, String) -> String?) {
+        if (_uiState.value.shareBusy) return
+        _uiState.update { it.copy(shareBusy = true, shareMsg = null) }
+        viewModelScope.launch {
+            val err = withContext(Dispatchers.IO) {
+                val pass = store.password()
+                val activeClient = client
+                if (pass == null || activeClient == null) "login required"
+                else block(activeClient, store.user(), pass)
+            }
+            _uiState.update { it.copy(shareBusy = false, shareMsg = err ?: "OK") }
+            if (err == null) connectSaved(userInitiated = true)
+        }
+    }
+
+    fun disableIpTunnel() = applyVpn { c, u, pw -> c.disableIpTunnel(u, pw) }
+    fun disableL2tp() = applyVpn { c, u, pw -> c.disableL2tp(u, pw) }
+    fun disconnectL2tp() = applyVpn { c, u, pw -> c.disconnectL2tp(u, pw) }
+
+    private fun applyVpn(block: suspend (RouterClient, String, String) -> String?) {
+        if (_uiState.value.vpnBusy) return
+        _uiState.update { it.copy(vpnBusy = true, vpnMsg = null) }
+        viewModelScope.launch {
+            val err = withContext(Dispatchers.IO) {
+                val pass = store.password()
+                val activeClient = client
+                if (pass == null || activeClient == null) "login required"
+                else block(activeClient, store.user(), pass)
+            }
+            _uiState.update { it.copy(vpnBusy = false, vpnMsg = err ?: "OK") }
+            if (err == null) connectSaved(userInitiated = true)
+        }
+    }
 
     fun checkForUpdates(currentVersion: String) {
         _uiState.update { it.copy(updateUpToDate = false) }

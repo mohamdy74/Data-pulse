@@ -44,6 +44,9 @@ object RouterParsers {
                     mac = o.optString("MACAddress"),
                     active = o.optBoolean("Active"),
                     iface = o.optString("Layer2Interface"),
+                    rssiDbm = o.optString("Rssi").takeIf { it.isNotBlank() && it != "null" } ?: "",
+                    linkRate = o.optString("AssociatedDeviceRate").takeIf { it.isNotBlank() && it != "null" } ?: "",
+                    phyType = o.optString("X_PhyType").takeIf { it.isNotBlank() && it != "null" } ?: "",
                 )
             )
         }

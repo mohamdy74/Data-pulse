@@ -28,7 +28,7 @@ class BackgroundMonitorWorker(
         if (res is RouterResult.Ok) {
             val d = res.dashboard
             NewDeviceAlert(ctx).check(d.devices)
-            val usage = HomeUsageStore(ctx).record(d.wanCounterBytes)
+            val usage = HomeUsageStore(ctx).record(d.wanRxBytes, d.wanTxBytes, d.uptimeSec)
             val quotaStore = QuotaStore(ctx)
             val stats = usage?.monthBytes?.let { quotaStore.compute(it) }
             QuotaAlert(ctx).check(stats, quotaStore.resetDay())
