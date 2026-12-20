@@ -2,8 +2,6 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
-// Decode the committed debug-only keystore so every CI build shares one
-// signature and updates install over the old app.
 val ksFile = file("debug.keystore")
 android {
     namespace = "com.datapulse.app"
@@ -13,7 +11,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 10) + 100
-        versionName = "0.3." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        versionName = "0.4." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
     }
     signingConfigs {
         getByName("debug") {
@@ -33,7 +31,6 @@ android {
                 "proguard-rules.pro"
             )
         }
-        // Keep debug debuggable: isDebuggable=false broke CI Run #48.
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -51,6 +48,8 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.profileinstaller)
+    implementation(libs.okhttp)
+    implementation(libs.androidx.work.runtime.ktx)
 }
 
 kotlin {

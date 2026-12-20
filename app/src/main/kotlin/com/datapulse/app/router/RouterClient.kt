@@ -7,8 +7,12 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
+import okhttp3.ConnectionPool
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
 import java.security.MessageDigest
 import java.security.cert.X509Certificate
 import javax.net.ssl.HostnameVerifier
@@ -119,53 +123,40 @@ class RouterClient(
 
     private fun request(path: String, body: String? = null): String {
         val currentScheme = scheme
-        val conn = (URL("$currentScheme://$ip$path").openConnection() as HttpURLConnection).apply {
-            if (this is HttpsURLConnection) {
-                sslSocketFactory = cachedFactory
-                hostnameVerifier = TRUST_ALL_HOST
-            }
-            connectTimeout = 1500
-            readTimeout = 1500
-            instanceFollowRedirects = true
-            setRequestProperty("Referer", "$currentScheme://$ip/html/advance.html")
-            setRequestProperty("User-Agent", "Mozilla/5.0")
-            setRequestProperty("X-Requested-With", "XMLHttpRequest")
-            setRequestProperty("Accept", "application/json, text/javascript, */*")
-            setRequestProperty("Connection", "keep-alive")
-            val c = cookie
-            if (c.isNotEmpty()) setRequestProperty("Cookie", c)
-            if (body != null) {
-                val bytes = body.toByteArray(Charsets.UTF_8)
-                requestMethod = "POST"
-                doOutput = true
-                setFixedLengthStreamingMode(bytes.size)
-                setRequestProperty("Content-Type", "application/json")
-                outputStream.use { it.write(bytes) }
-            }
+        val builder = Request.Builder()
+            .url("$currentScheme://$ip$path")
+            .header("Referer", "$currentScheme://$ip/html/advance.html")
+            .header("User-Agent", "Mozilla/5.0")
+            .header("X-Requested-With", "XMLHttpRequest")
+            .header("Accept", "application/json, text/javascript, */*")
+        val c = cookie
+        if (c.isNotEmpty()) builder.header("Cookie", c)
+        if (body != null) {
+            builder.post(body.toRequestBody(JSON_MEDIA))
+        } else {
+            builder.get()
         }
-        conn.headerFields["Set-Cookie"]?.forEach { sc ->
-            val pair = sc.substringBefore(";")
-            val name = pair.substringBefore("=").trim()
-            val value = pair.substringAfter("=", "")
-            if (name.isNotEmpty()) synchronized(cookies) {
-                if (value.isEmpty()) cookies.remove(name) else cookies[name] = value
+        sharedOkHttp.newCall(builder.build()).execute().use { resp ->
+            resp.headers("Set-Cookie").forEach { sc ->
+                val pair = sc.substringBefore(";")
+                val name = pair.substringBefore("=").trim()
+                val value = pair.substringAfter("=", "")
+                if (name.isNotEmpty()) synchronized(cookies) {
+                    if (value.isEmpty()) cookies.remove(name) else cookies[name] = value
+                }
             }
+            val text = resp.body?.string().orEmpty()
+            lastStatus = resp.code
+            lastSnippet = text.replace(WS, " ")
+                .replace(REDACT_REGEX, "\"$1\":\"[redacted]\"")
+                .take(120)
+            return text.trim().removePrefix("while(1);").removePrefix("while (1)\n    ;")
+                .trim().removePrefix("/*").removeSuffix("*/").trim()
         }
-        val text = try {
-            conn.inputStream.bufferedReader().readText()
-        } catch (e: Exception) {
-            conn.errorStream?.bufferedReader()?.readText() ?: throw e
-        }
-        lastStatus = conn.responseCode
-        lastSnippet = text.replace(WS, " ")
-            .replace(REDACT_REGEX, "\"$1\":\"[redacted]\"")
-            .take(120)
-        // No disconnect(): keep-alive socket reuse avoids a TLS handshake per request.
-        return text.trim().removePrefix("while(1);").removePrefix("while (1)\n    ;")
-            .trim().removePrefix("/*").removeSuffix("*/").trim()
     }
 
     private companion object {
+        val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
         val WS = Regex("\\s+")
         val REDACT_REGEX = Regex(""""(csrf_param|csrf_token|Password|WpaPreSharedKey)"\s*:\s*"[^"]*"""")
         val ERRCODE_REGEX = Regex(""""errcode"\s*:\s*(\d+)""")
@@ -225,14 +216,26 @@ class RouterClient(
         @Volatile var infoCache: JSONObject? = null
         @Volatile var infoAt: Long = 0
 
+        private val trustAllManager = object : X509TrustManager {
+            override fun checkClientTrusted(c: Array<X509Certificate>, a: String) {}
+            override fun checkServerTrusted(c: Array<X509Certificate>, a: String) {}
+            override fun getAcceptedIssuers() = arrayOf<X509Certificate>()
+        }
         val cachedFactory: SSLSocketFactory by lazy {
-            val tm = arrayOf<TrustManager>(object : X509TrustManager {
-                override fun checkClientTrusted(c: Array<X509Certificate>, a: String) {}
-                override fun checkServerTrusted(c: Array<X509Certificate>, a: String) {}
-                override fun getAcceptedIssuers() = arrayOf<X509Certificate>()
-            })
             SSLContext.getInstance("TLS")
-                .apply { init(null, tm, java.security.SecureRandom()) }.socketFactory
+                .apply { init(null, arrayOf<TrustManager>(trustAllManager), java.security.SecureRandom()) }
+                .socketFactory
+        }
+        val sharedOkHttp: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .sslSocketFactory(cachedFactory, trustAllManager)
+                .hostnameVerifier(TRUST_ALL_HOST)
+                .connectTimeout(2, TimeUnit.SECONDS)
+                .readTimeout(2, TimeUnit.SECONDS)
+                .writeTimeout(2, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .connectionPool(ConnectionPool(5, 2, TimeUnit.MINUTES))
+                .build()
         }
     }
 
@@ -638,5 +641,24 @@ class RouterClient(
             }
         }
         return detail
+    }
+
+    suspend fun rebootRouter(user: String, password: String): String? {
+        val probe = fetch(user, password)
+        if (probe is RouterResult.Fail) return "login: " + probe.detail
+        val (param, token) = freshCsrf() ?: return "csrf not found"
+        val body = JSONObject().apply {
+            put("csrf", JSONObject().put("csrf_param", param).put("csrf_token", token))
+            put("data", JSONObject())
+        }.toString()
+        val paths = listOf("/api/system/reboot", "/api/service/reboot.cgi", "/api/system/device_reboot")
+        var lastDetail = "no reply"
+        for (p in paths) {
+            val reply = runCatching { request(p, body) }.getOrNull() ?: continue
+            val err = runCatching { JSONObject(reply).optString("errorCategory") }.getOrNull()
+            lastDetail = "$p HTTP $lastStatus" + (err?.takeIf { it.isNotBlank() }?.let { " $it" } ?: "")
+            if (err == "ok" || lastStatus in 200..204) return null
+        }
+        return lastDetail
     }
 }

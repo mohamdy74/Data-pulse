@@ -4,6 +4,10 @@ import android.app.Application
 import android.net.TrafficStats
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.datapulse.app.router.BackgroundMonitorWorker
+import com.datapulse.app.router.ChannelAdvice
+import com.datapulse.app.router.ChannelAdvisor
+import com.datapulse.app.router.DailyUsagePoint
 import com.datapulse.app.router.Dashboard
 import com.datapulse.app.router.Device
 import com.datapulse.app.router.DeviceHistoryStore
@@ -12,7 +16,11 @@ import com.datapulse.app.router.GatewayDetector
 import com.datapulse.app.router.HomeUsageStore
 import com.datapulse.app.router.NewDeviceAlert
 import com.datapulse.app.router.PhoneUsage
+import com.datapulse.app.router.PingChecker
+import com.datapulse.app.router.PingStats
+import com.datapulse.app.router.QuotaAlert
 import com.datapulse.app.router.QuotaStats
+import com.datapulse.app.widget.DataPulseWidget
 import com.datapulse.app.router.QuotaStore
 import com.datapulse.app.router.RouterClient
 import com.datapulse.app.router.RouterResult
@@ -55,6 +63,13 @@ data class MainUiState(
     val newDevices: List<Device> = emptyList(),
     val wifiBusy: Boolean = false,
     val wifiMsg: String? = null,
+    val dailyUsage: List<DailyUsagePoint> = emptyList(),
+    val pingStats: PingStats? = null,
+    val pingBusy: Boolean = false,
+    val channelAdvice: ChannelAdvice? = null,
+    val bgMonitorEnabled: Boolean = false,
+    val rebootBusy: Boolean = false,
+    val rebootMsg: String? = null,
     val initialized: Boolean = false,
 )
 
@@ -68,6 +83,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val homeUsageStore = HomeUsageStore(app)
     private val newDeviceAlert = NewDeviceAlert(app)
     val quotaStore = QuotaStore(app)
+    private val quotaAlert = QuotaAlert(app)
     val historyStore = DeviceHistoryStore(app)
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -108,8 +124,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val seen = historyStore.loadAll()
                 val qGb = quotaStore.quotaGb()
                 val qDay = quotaStore.resetDay()
+                val bgMon = store.bgMonitorEnabled()
+                val daily = homeUsageStore.last7Days()
                 val pass = store.password()
-                InitBundle(mode, dyn, lang, ip, user, names, seen, qGb, qDay, pass)
+                InitBundle(mode, dyn, lang, ip, user, names, seen, qGb, qDay, bgMon, daily, pass)
             }
             _uiState.update {
                 it.copy(
@@ -122,6 +140,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     lastSeen = initData.seen,
                     quotaGb = initData.qGb,
                     quotaResetDay = initData.qDay,
+                    bgMonitorEnabled = initData.bgMon,
+                    dailyUsage = initData.daily,
                     initialized = true,
                 )
             }
@@ -139,6 +159,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val seen: Map<String, Long>,
         val qGb: Int,
         val qDay: Int,
+        val bgMon: Boolean,
+        val daily: List<DailyUsagePoint>,
         val pass: String?,
     )
 
@@ -211,7 +233,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val quotaBasis = home?.monthBytes ?: phone?.first?.monthBytes
                         ?: _uiState.value.homeUsage?.monthBytes ?: _uiState.value.phoneUsage?.first?.monthBytes
                     val qStats = quotaBasis?.let { quotaStore.compute(it) }
-                    PollSuccess(r.dashboard, home, phoneUpdated, phone, routerSpeed, fresh, seenUpdate, qStats)
+                    quotaAlert.check(qStats, quotaStore.resetDay())
+                    val daily = homeUsageStore.last7Days()
+                    val chAdv = ChannelAdvisor.suggest(getApplication(), r.dashboard.channel)
+                    DataPulseWidget.saveSnapshot(
+                        context = getApplication(),
+                        onlineCount = r.dashboard.devices.count { it.active },
+                        maxClients = r.dashboard.wifi?.maxClients ?: 32,
+                        todayBytes = home?.todayBytes ?: 0L,
+                        status = r.dashboard.dslStatus ?: "OK",
+                    )
+                    DataPulseWidget.refreshAll(getApplication())
+                    PollSuccess(r.dashboard, home, phoneUpdated, phone, routerSpeed, fresh, seenUpdate, qStats, daily, chAdv)
                 } else {
                     r
                 }
@@ -234,6 +267,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             homeUsage = outcome.home ?: s.homeUsage,
                             phoneUsage = if (outcome.phoneUpdated) outcome.phone else s.phoneUsage,
                             quotaStats = outcome.quotaStats ?: s.quotaStats,
+                            dailyUsage = outcome.daily,
+                            channelAdvice = outcome.channelAdvice,
                             lastSeen = if (outcome.seenUpdate.isNotEmpty()) outcome.seenUpdate else s.lastSeen,
                             newDevices = if (outcome.fresh.isNotEmpty()) outcome.fresh else s.newDevices,
                         )
@@ -262,6 +297,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val fresh: List<Device>,
         val seenUpdate: Map<String, Long>,
         val quotaStats: QuotaStats?,
+        val daily: List<DailyUsagePoint>,
+        val channelAdvice: ChannelAdvice?,
     )
 
     fun connectSaved(userInitiated: Boolean) {
@@ -385,4 +422,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
     }
+
+    fun runPingTest() {
+        if (_uiState.value.pingBusy) return
+        val ip = _uiState.value.savedIp.ifBlank { store.ip() }
+        _uiState.update { it.copy(pingBusy = true) }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { PingChecker.measure(ip) }
+            _uiState.update { it.copy(pingBusy = false, pingStats = res) }
+        }
+    }
+
+    fun setBgMonitor(enabled: Boolean) {
+        _uiState.update { it.copy(bgMonitorEnabled = enabled) }
+        viewModelScope.launch(Dispatchers.IO) {
+            store.saveBgMonitorEnabled(enabled)
+            BackgroundMonitorWorker.setEnabled(getApplication(), enabled)
+        }
+    }
+
+    fun rebootRouter() {
+        if (_uiState.value.rebootBusy) return
+        _uiState.update { it.copy(rebootBusy = true, rebootMsg = null) }
+        viewModelScope.launch {
+            val err = withContext(Dispatchers.IO) {
+                val pass = store.password()
+                val activeClient = client
+                if (pass == null || activeClient == null) "login required"
+                else activeClient.rebootRouter(store.user(), pass)
+            }
+            _uiState.update { it.copy(rebootBusy = false, rebootMsg = err ?: "OK") }
+        }
+    }
+
+    fun clearRebootMsg() { _uiState.update { it.copy(rebootMsg = null) } }
 }

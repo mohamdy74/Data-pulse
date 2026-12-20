@@ -24,6 +24,7 @@ class SecureStore(context: Context) {
     @Volatile private var cachedThemeMode: String? = null
     @Volatile private var cachedDynamicColor: Boolean? = null
     @Volatile private var cachedLanguage: String? = null
+    @Volatile private var cachedBgMonitor: Boolean? = null
 
     private fun key(): SecretKey {
         cachedKey?.let { return it }
@@ -113,6 +114,13 @@ class SecureStore(context: Context) {
         if (cachedLanguage == lang) return
         cachedLanguage = lang
         appPrefs.edit().putString("app_lang", lang).apply()
+    }
+
+    fun bgMonitorEnabled(): Boolean = cachedBgMonitor ?: appPrefs.getBoolean("bg_monitor", false).also { cachedBgMonitor = it }
+    fun saveBgMonitorEnabled(enabled: Boolean) {
+        if (cachedBgMonitor == enabled) return
+        cachedBgMonitor = enabled
+        appPrefs.edit().putBoolean("bg_monitor", enabled).apply()
     }
 
     fun clear() {

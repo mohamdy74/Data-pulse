@@ -166,4 +166,20 @@
     <string name="name_cleared">Custom name cleared</string>
     <string name="banner_dismissed">Alert dismissed</string>
     <string name="loading_router">Reading router metrics…</string>
+    <string name="quota_alert_title">Monthly quota reached %1$d%%</string>
+    <string name="ping_title">Latency check</string>
+    <string name="ping_router">Router</string>
+    <string name="ping_internet">Internet</string>
+    <string name="ping_jitter">Jitter</string>
+    <string name="ping_run">Test ping</string>
+    <string name="ping_checking">Testing…</string>
+    <string name="usage_7days">Last 7 days</string>
+    <string name="channel_advice_title">Best channel hint</string>
+    <string name="channel_advice_body">Recommended channel: %1$d (non-overlapping 2.4 GHz)</string>
+    <string name="reboot_router">Reboot router</string>
+    <string name="reboot_confirm">Restart the router now? All devices will disconnect for about 1–2 minutes.</string>
+    <string name="reboot_sent">Reboot command accepted by router.</string>
+    <string name="reboot_failed">Could not reboot: %1$s</string>
+    <string name="bg_monitor_label">Background alerts (15m)</string>
+    <string name="bg_monitor_hint">Check for new devices &amp; quota alerts on Wi-Fi</string>
 </resources>

@@ -166,4 +166,20 @@
     <string name="name_cleared">تم مسح الاسم المخصص</string>
     <string name="banner_dismissed">تم إخفاء التنبيه</string>
     <string name="loading_router">جاري قراءة بيانات الراوتر…</string>
+    <string name="quota_alert_title">الباقة الشهرية وصلت %1$d%%</string>
+    <string name="ping_title">فحص البينج والثبات</string>
+    <string name="ping_router">الراوتر</string>
+    <string name="ping_internet">الإنترنت</string>
+    <string name="ping_jitter">الاهتزاز</string>
+    <string name="ping_run">قياس الآن</string>
+    <string name="ping_checking">جاري القياس…</string>
+    <string name="usage_7days">آخر 7 أيام</string>
+    <string name="channel_advice_title">اقتراح أنسب قناة</string>
+    <string name="channel_advice_body">القناة المقترحة: %1$d (بدون تداخل على 2.4 GHz)</string>
+    <string name="reboot_router">إعادة تشغيل الراوتر</string>
+    <string name="reboot_confirm">إعادة تشغيل الراوتر الآن؟ كل الأجهزة هتفصل دقيقة أو دقيقتين.</string>
+    <string name="reboot_sent">الراوتر قبل أمر إعادة التشغيل.</string>
+    <string name="reboot_failed">ما قدرناش نعيد التشغيل: %1$s</string>
+    <string name="bg_monitor_label">مراقبة بالخلفية (كل 15 د)</string>
+    <string name="bg_monitor_hint">تنبيهات الأجهزة الجديدة والباقة على الواي فاي</string>
 </resources>

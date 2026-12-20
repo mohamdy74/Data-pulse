@@ -225,6 +225,7 @@ fun WifiSettingsScreen(
     initial: WifiSettings,
     busy: Boolean,
     message: String?,
+    channelAdvice: com.datapulse.app.router.ChannelAdvice? = null,
     onBack: () -> Unit,
     onApply: (WifiSettings, String) -> Unit,
 ) {
@@ -322,6 +323,19 @@ fun WifiSettingsScreen(
         }
 
         Text(stringResource(R.string.section_radio), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        if (channelAdvice != null) {
+            Surface(shape = RoundedCornerShape(16.dp), color = WifiBlue.copy(alpha = 0.12f)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(stringResource(R.string.channel_advice_title), color = WifiBlue, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(stringResource(R.string.channel_advice_body, channelAdvice.recommended),
+                        color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+                    if (!channelAdvice.crowdedNote.isNullOrBlank()) {
+                        Text(channelAdvice.crowdedNote, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
         SectionCard {
             PrettyDropdown(
                 stringResource(R.string.channel_label),

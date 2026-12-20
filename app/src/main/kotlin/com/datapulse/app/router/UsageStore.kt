@@ -9,8 +9,9 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 data class UsagePair(val todayBytes: Long, val monthBytes: Long)
+data class DailyUsagePoint(val dayLabel: String, val bytes: Long)
 
-/** Home usage accumulated from router WAN counter deltas; skips disk writes when values are unchanged. */
+/** Home usage accumulated from router WAN counter deltas + 7-day daily history; skips redundant disk writes. */
 class HomeUsageStore(context: Context) {
     private val prefs = context.getSharedPreferences("home_usage", Context.MODE_PRIVATE)
     @Volatile private var lastCounterCache: Long? = null
@@ -62,8 +63,21 @@ class HomeUsageStore(context: Context) {
             .putString("month", month)
             .putLong("today", todayBytes)
             .putLong("monthBytes", monthBytes)
+            .putLong("hist_$today", todayBytes)
             .apply()
         return UsagePair(todayBytes, monthBytes)
+    }
+
+    fun last7Days(): List<DailyUsagePoint> {
+        val today = LocalDate.now()
+        val out = ArrayList<DailyUsagePoint>(7)
+        for (offset in 6 downTo 0) {
+            val d = today.minusDays(offset.toLong())
+            val key = "hist_${d}"
+            val label = "${d.dayOfMonth}/${d.monthValue}"
+            out.add(DailyUsagePoint(label, prefs.getLong(key, 0L)))
+        }
+        return out
     }
 
     private fun current(): UsagePair? =
