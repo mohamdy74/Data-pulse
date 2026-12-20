@@ -15,15 +15,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Core brand tokens: AMOLED pure black, high-contrast neutrals, semantic accents.
-val WifiBlue = Color(0xFF3B82F6)
+// 60-30-10 OLED Palette:
+// 60% pure black (#000000), 30% tonal surfaces (#121218 / #1B1B24), 10% single brand accent (#4F8CFF).
+val BrandPrimary = Color(0xFF4F8CFF)
+val WifiBlue = BrandPrimary
+val DownloadSky = BrandPrimary
+val UploadViolet = Color(0xFF7C8EA6) // Muted cool slate-blue (no competing rainbow hue)
+val MobileTeal = Color(0xFF7C8EA6)
+
+// Semantic status colors (strictly reserved for health/alerts/dots).
 val DataGreen = Color(0xFF22C55E)
-val DownloadSky = Color(0xFF38BDF8)
-val UploadViolet = Color(0xFFA78BFA)
-val MobileTeal = Color(0xFF14B8A6)
 val WarningAmber = Color(0xFFF59E0B)
 val DangerRed = Color(0xFFEF4444)
 
@@ -36,50 +41,52 @@ object Space {
 }
 
 fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
+fun TextStyle.ltrNum(): TextStyle = copy(fontFeatureSettings = "tnum", textDirection = TextDirection.Ltr)
 
 private val DarkColors = darkColorScheme(
-    primary = WifiBlue,
+    primary = BrandPrimary,
     onPrimary = Color.White,
     secondary = DataGreen,
     background = Color(0xFF000000),
-    surface = Color(0xFF13131A),
-    surfaceVariant = Color(0xFF1E1E28),
-    surfaceContainer = Color(0xFF181822),
+    surface = Color(0xFF121218),
+    surfaceVariant = Color(0xFF1B1B24),
+    surfaceContainer = Color(0xFF16161E),
     onBackground = Color(0xFFF1F5F9),
     onSurface = Color(0xFFF1F5F9),
-    onSurfaceVariant = Color(0xFF9A9AA8),
-    outline = Color(0xFF3A3A4A),
-    outlineVariant = Color(0xFF262632),
+    onSurfaceVariant = Color(0xFF8E92A4),
+    outline = Color(0xFF333646),
+    outlineVariant = Color(0xFF222430),
     error = DangerRed,
 )
 
 private val LightColors = lightColorScheme(
-    primary = WifiBlue,
+    primary = BrandPrimary,
     onPrimary = Color.White,
     secondary = DataGreen,
-    background = Color(0xFFF8F7F4),
+    background = Color(0xFFF7F6F3),
     surface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFFF0EEE9),
-    surfaceContainer = Color(0xFFF5F3EE),
-    onBackground = Color(0xFF1C1917),
-    onSurface = Color(0xFF1C1917),
-    onSurfaceVariant = Color(0xFF615B4E),
-    outline = Color(0xFFCFC8B8),
-    outlineVariant = Color(0xFFE3DED2),
+    surfaceVariant = Color(0xFFEFEDE8),
+    surfaceContainer = Color(0xFFF3F1EC),
+    onBackground = Color(0xFF1A1917),
+    onSurface = Color(0xFF1A1917),
+    onSurfaceVariant = Color(0xFF636058),
+    outline = Color(0xFFCFCBC1),
+    outlineVariant = Color(0xFFE3E0D8),
     error = DangerRed,
 )
 
 private val DataPulseTypography = Typography(
     displaySmall = TextStyle(
-        fontSize = 32.sp,
-        lineHeight = 36.sp,
+        fontSize = 36.sp,
+        lineHeight = 40.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.5).sp,
+        letterSpacing = (-0.8).sp,
         fontFeatureSettings = "tnum",
+        textDirection = TextDirection.Ltr,
     ),
     headlineMedium = TextStyle(
-        fontSize = 26.sp,
-        lineHeight = 32.sp,
+        fontSize = 24.sp,
+        lineHeight = 30.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = (-0.3).sp,
     ),
@@ -89,7 +96,7 @@ private val DataPulseTypography = Typography(
         fontWeight = FontWeight.Bold,
     ),
     titleMedium = TextStyle(
-        fontSize = 17.sp,
+        fontSize = 16.sp,
         lineHeight = 22.sp,
         fontWeight = FontWeight.SemiBold,
     ),
@@ -104,8 +111,8 @@ private val DataPulseTypography = Typography(
         fontWeight = FontWeight.Normal,
     ),
     bodySmall = TextStyle(
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
+        fontSize = 12.5.sp,
+        lineHeight = 17.sp,
         fontWeight = FontWeight.Normal,
     ),
     labelMedium = TextStyle(
@@ -118,8 +125,8 @@ private val DataPulseTypography = Typography(
 
 private val Shapes16 = Shapes(
     small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
 )
 
 @Composable

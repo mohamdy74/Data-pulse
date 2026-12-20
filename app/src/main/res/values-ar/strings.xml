@@ -182,4 +182,18 @@
     <string name="reboot_failed">ما قدرناش نعيد التشغيل: %1$s</string>
     <string name="bg_monitor_label">مراقبة بالخلفية (كل 15 د)</string>
     <string name="bg_monitor_hint">تنبيهات الأجهزة الجديدة والباقة على الواي فاي</string>
+    <string name="tab_network">الشبكة</string>
+    <string name="advanced_radio">إعدادات الراديو المتقدمة</string>
+    <string name="quick_actions">إجراءات سريعة</string>
+    <string name="disconnect_log">سجل الفصل وإعادة التشغيل</string>
+    <string name="no_disconnects">لسه مفيش فصل متسجل</string>
+    <string name="peak_today">أعلى سرعة النهاردة</string>
+    <string name="clear_cache">مسح كاش الراوتر</string>
+    <string name="cache_cleared">اتمسح الكاش — جاري التحديث…</string>
+    <string name="router_model">موديل الراوتر</string>
+    <string name="app_version">إصدار التطبيق</string>
+    <string name="expand">إظهار</string>
+    <string name="collapse">إخفاء</string>
+    <string name="network_tools">الفحص والقناة</string>
+    <string name="router_info">معلومات الراوتر والتطبيق</string>
 </resources>

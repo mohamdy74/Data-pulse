@@ -182,4 +182,18 @@
     <string name="reboot_failed">Could not reboot: %1$s</string>
     <string name="bg_monitor_label">Background alerts (15m)</string>
     <string name="bg_monitor_hint">Check for new devices &amp; quota alerts on Wi-Fi</string>
+    <string name="tab_network">Network</string>
+    <string name="advanced_radio">Advanced radio settings</string>
+    <string name="quick_actions">Quick actions</string>
+    <string name="disconnect_log">Disconnect &amp; reboot log</string>
+    <string name="no_disconnects">No disconnects recorded yet</string>
+    <string name="peak_today">Peak today</string>
+    <string name="clear_cache">Clear router cache</string>
+    <string name="cache_cleared">Cache cleared — refreshing…</string>
+    <string name="router_model">Router model</string>
+    <string name="app_version">App version</string>
+    <string name="expand">Show</string>
+    <string name="collapse">Hide</string>
+    <string name="network_tools">Diagnostics &amp; channel</string>
+    <string name="router_info">Router &amp; app info</string>
 </resources>

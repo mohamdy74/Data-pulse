@@ -1,5 +1,8 @@
 package com.datapulse.app
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
@@ -32,6 +36,7 @@ import com.datapulse.app.router.WifiSettings
 import com.datapulse.app.ui.theme.DataGreen
 import com.datapulse.app.ui.theme.WarningAmber
 import com.datapulse.app.ui.theme.WifiBlue
+import com.datapulse.app.ui.theme.ltrNum
 import kotlinx.coroutines.delay
 
 private val WIFI_CHANNELS = listOf("Auto") + (1..13).map { it.toString() }
@@ -69,7 +74,6 @@ fun PrettyDropdown(
                 Modifier.fillMaxWidth().height(44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
                     .clickable { open = true }
                     .padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -228,6 +232,7 @@ fun WifiSettingsScreen(
     channelAdvice: com.datapulse.app.router.ChannelAdvice? = null,
     onBack: () -> Unit,
     onApply: (WifiSettings, String) -> Unit,
+    topContent: @Composable ColumnScope.() -> Unit = {},
 ) {
     var ssid by remember(initial.endpoint, initial.ssid) { mutableStateOf(initial.ssid) }
     var pass by remember { mutableStateOf("") }
@@ -239,6 +244,7 @@ fun WifiSettingsScreen(
     var rate by remember(initial.endpoint, initial.rate) { mutableStateOf(initial.rate) }
     var maxText by remember(initial.endpoint, initial.maxClients) { mutableStateOf(initial.maxClients.toString()) }
     var confirm by remember { mutableStateOf(false) }
+    var showAdvanced by remember { mutableStateOf(false) }
 
     val want = remember(initial, ssid, channel, mode, power, hide, maxClients, rate) {
         initial.copy(
@@ -273,6 +279,7 @@ fun WifiSettingsScreen(
             .padding(top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(15.dp)
     ) {
+        topContent()
         Text(
             stringResource(R.string.wifi_subtitle),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -345,6 +352,40 @@ fun WifiSettingsScreen(
                 WIFI_CHANNELS
             ) { channel = it }
         }
+        val chevronRot by animateFloatAsState(
+            targetValue = if (showAdvanced) 180f else 0f,
+            animationSpec = tween(180),
+            label = "adv_chevron",
+        )
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            elevation = CardDefaults.cardElevation(0.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable { showAdvanced = !showAdvanced }
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.advanced_radio), fontWeight = FontWeight.SemiBold, fontSize = 15.5.sp)
+                    Text(
+                        stringResource(if (showAdvanced) R.string.collapse else R.string.expand),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.5.sp,
+                    )
+                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_chevron_down),
+                    contentDescription = null,
+                    tint = WifiBlue,
+                    modifier = Modifier.size(20.dp).rotate(chevronRot),
+                )
+            }
+        }
+        AnimatedVisibility(visible = showAdvanced) {
+            Column(verticalArrangement = Arrangement.spacedBy(15.dp)) {
         SectionCard {
             PrettyDropdown(
                 stringResource(R.string.power_label),
@@ -423,7 +464,7 @@ fun WifiSettingsScreen(
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
                             textAlign = TextAlign.Center
-                        ),
+                        ).ltrNum(),
                         cursorBrush = SolidColor(WifiBlue),
                         modifier = Modifier.width(36.dp)
                     )
@@ -436,6 +477,8 @@ fun WifiSettingsScreen(
                         Text("+", fontSize = 22.sp, color = WifiBlue, fontWeight = FontWeight.Bold)
                     }
                 }
+            }
+        }
             }
         }
 

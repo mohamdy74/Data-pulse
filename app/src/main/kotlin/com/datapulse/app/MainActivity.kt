@@ -76,6 +76,8 @@ import com.datapulse.app.router.MacVendorLookup
 import com.datapulse.app.router.PingStats
 import com.datapulse.app.router.Device
 import com.datapulse.app.router.DeviceKind
+import com.datapulse.app.router.DisconnectEvent
+import com.datapulse.app.router.PeakToday
 import com.datapulse.app.router.QuotaStats
 import com.datapulse.app.router.RouterResult
 import com.datapulse.app.router.UsagePair
@@ -88,6 +90,7 @@ import com.datapulse.app.ui.theme.MobileTeal
 import com.datapulse.app.ui.theme.UploadViolet
 import com.datapulse.app.ui.theme.WarningAmber
 import com.datapulse.app.ui.theme.WifiBlue
+import com.datapulse.app.ui.theme.ltrNum
 import com.datapulse.app.ui.theme.tabular
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -173,8 +176,10 @@ fun DataPulseApp(
     }
 
     var tab by remember { mutableStateOf(0) }
+    var showSettings by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var showQuotaDialog by remember { mutableStateOf(false) }
+    var showHomeRebootConfirm by remember { mutableStateOf(false) }
 
     val homeListState = rememberLazyListState()
     val devicesListState = rememberLazyListState()
@@ -229,42 +234,67 @@ fun DataPulseApp(
                     .imePadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp)
             ) {
-                // Header
+                // Header with compact status dot & Settings gear
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Column {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (state.dashboard != null && showSettings) {
+                            IconButton(
+                                onClick = { showSettings = false },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_arrow_back),
+                                    contentDescription = stringResource(R.string.back),
+                                )
+                            }
+                        }
                         Text(
                             stringResource(
                                 when {
                                     state.dashboard == null -> R.string.app_name
+                                    showSettings -> R.string.tab_settings
                                     tab == 0 -> R.string.tab_home
                                     tab == 1 -> R.string.tab_devices
-                                    tab == 2 -> R.string.wifi
-                                    tab == 3 -> R.string.tab_usage
-                                    else -> R.string.tab_settings
+                                    tab == 2 -> R.string.tab_network
+                                    else -> R.string.tab_usage
                                 }
                             ),
                             style = MaterialTheme.typography.headlineMedium,
                         )
-                        if (state.dashboard != null && tab != 4) {
-                            Text(
-                                stringResource(if (state.pollFailed) R.string.retrying else R.string.updated_now),
-                                color = if (state.pollFailed) WarningAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall,
+                        if (state.dashboard != null && !showSettings) {
+                            Box(
+                                Modifier.size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (state.pollFailed) WarningAmber else DataGreen)
                             )
                         }
                     }
-                    if (state.dashboard != null && tab != 4) {
-                        IconButton(
-                            onClick = { vm.connectSaved(userInitiated = true) },
-                            enabled = !state.manualRefreshing,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            if (state.manualRefreshing) {
-                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = WifiBlue)
-                            } else {
+                    if (state.dashboard != null && !showSettings) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { vm.connectSaved(userInitiated = true) },
+                                enabled = !state.manualRefreshing,
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                if (state.manualRefreshing) {
+                                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = WifiBlue)
+                                } else {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_refresh),
+                                        contentDescription = stringResource(R.string.refresh)
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showSettings = true
+                                },
+                                modifier = Modifier.size(44.dp)
+                            ) {
                                 Icon(
-                                    painter = painterResource(R.drawable.ic_refresh),
-                                    contentDescription = stringResource(R.string.refresh)
+                                    painter = painterResource(R.drawable.ic_settings),
+                                    contentDescription = stringResource(R.string.tab_settings)
                                 )
                             }
                         }
@@ -297,24 +327,20 @@ fun DataPulseApp(
                         }
                         else -> {
                             AnimatedContent(
-                                targetState = tab,
+                                targetState = if (showSettings) -1 else tab,
                                 transitionSpec = {
                                     fadeIn(tween(140)) togetherWith fadeOut(tween(110))
                                 },
                                 label = "tab_transition",
                             ) { currentTab ->
                                 when {
-                                    currentTab == 2 && d.wifi != null -> {
-                                        WifiSettingsScreen(
-                                            initial = d.wifi,
-                                            busy = state.wifiBusy,
-                                            message = state.wifiMsg,
-                                            channelAdvice = state.channelAdvice,
-                                            onBack = { tab = 0; vm.clearWifiMessage() },
-                                            onApply = { want, newPass -> vm.applyWifi(want, newPass) }
-                                        )
-                                    }
-                                    currentTab == 4 -> {
+                                    currentTab == -1 -> {
+                                        val appVersion = remember(context) {
+                                            runCatching {
+                                                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.4"
+                                            }.getOrDefault("0.4")
+                                        }
+                                        val cacheClearedMsg = stringResource(R.string.cache_cleared)
                                         SettingsTab(
                                             themeMode = state.themeMode,
                                             dynamicColor = state.dynamicColor,
@@ -322,17 +348,50 @@ fun DataPulseApp(
                                             bgMonitorEnabled = state.bgMonitorEnabled,
                                             rebootBusy = state.rebootBusy,
                                             rebootMsg = state.rebootMsg,
+                                            disconnects = state.disconnects,
+                                            routerModel = d.model,
+                                            appVersion = appVersion,
                                             onCycleTheme = { vm.cycleTheme() },
                                             onToggleDynamic = { vm.setDynamicColor(it) },
                                             onToggleBgMonitor = { vm.setBgMonitor(it) },
+                                            onClearCache = {
+                                                vm.clearRouterCache()
+                                                scope.launch { snackbarHostState.showSnackbar(cacheClearedMsg) }
+                                            },
                                             onReboot = { vm.rebootRouter() },
                                             onCycleLanguage = {
                                                 vm.cycleLanguage()
                                                 onRecreateForLanguage()
                                             },
                                             onAbout = { showAbout = true },
-                                            onLogout = { vm.logout(); tab = 0 }
+                                            onLogout = { vm.logout(); showSettings = false; tab = 0 }
                                         )
+                                    }
+                                    currentTab == 2 && d.wifi != null -> {
+                                        WifiSettingsScreen(
+                                            initial = d.wifi,
+                                            busy = state.wifiBusy,
+                                            message = state.wifiMsg,
+                                            channelAdvice = state.channelAdvice,
+                                            onBack = { tab = 0; vm.clearWifiMessage() },
+                                            onApply = { want, newPass -> vm.applyWifi(want, newPass) },
+                                            topContent = {
+                                                PingCard(state.pingStats, state.pingBusy) { vm.runPingTest() }
+                                            }
+                                        )
+                                    }
+                                    currentTab == 2 -> {
+                                        Column(
+                                            Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            PingCard(state.pingStats, state.pingBusy) { vm.runPingTest() }
+                                            Text(
+                                                stringResource(R.string.wifi_unknown),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                            )
+                                        }
                                     }
                                     else -> {
                                         val activeListState = when (currentTab) {
@@ -355,6 +414,8 @@ fun DataPulseApp(
                                                 phoneUsage = state.phoneUsage,
                                                 quotaStats = state.quotaStats,
                                                 dailyUsage = state.dailyUsage,
+                                                peakToday = state.peakToday,
+                                                onRebootRequest = { showHomeRebootConfirm = true },
                                                 pingStats = state.pingStats,
                                                 pingBusy = state.pingBusy,
                                                 onRunPing = { vm.runPingTest() },
@@ -412,7 +473,7 @@ fun DataPulseApp(
                     }
                 }
 
-                if (state.dashboard != null) {
+                if (state.dashboard != null && !showSettings) {
                     BottomBar(tab) { next ->
                         if (tab != next) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -421,6 +482,21 @@ fun DataPulseApp(
                     }
                 }
             }
+        }
+        if (showHomeRebootConfirm) {
+            AlertDialog(
+                onDismissRequest = { showHomeRebootConfirm = false },
+                title = { Text(stringResource(R.string.reboot_router)) },
+                text = { Text(stringResource(R.string.reboot_confirm)) },
+                confirmButton = {
+                    TextButton(onClick = { showHomeRebootConfirm = false; vm.rebootRouter() }) {
+                        Text(stringResource(R.string.reboot_router), color = WarningAmber)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showHomeRebootConfirm = false }) { Text(stringResource(R.string.cancel)) }
+                }
+            )
         }
         if (showAbout) AboutDialog { showAbout = false }
         if (showQuotaDialog) {
@@ -473,9 +549,13 @@ private fun SettingsTab(
     bgMonitorEnabled: Boolean,
     rebootBusy: Boolean,
     rebootMsg: String?,
+    disconnects: List<DisconnectEvent>,
+    routerModel: String?,
+    appVersion: String,
     onCycleTheme: () -> Unit,
     onToggleDynamic: (Boolean) -> Unit,
     onToggleBgMonitor: (Boolean) -> Unit,
+    onClearCache: () -> Unit,
     onReboot: () -> Unit,
     onCycleLanguage: () -> Unit,
     onAbout: () -> Unit,
@@ -533,6 +613,72 @@ private fun SettingsTab(
                     headlineContent = { Text(stringResource(R.string.about)) },
                     trailingContent = { Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                     modifier = Modifier.clickable { onAbout() }
+                )
+            }
+        }
+        Text(stringResource(R.string.disconnect_log), style = MaterialTheme.typography.titleMedium)
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (disconnects.isEmpty()) {
+                    Text(
+                        stringResource(R.string.no_disconnects),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        disconnects.take(10).forEach { ev ->
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = WarningAmber.copy(alpha = 0.14f),
+                            ) {
+                                Text(
+                                    ev.formatted,
+                                    color = WarningAmber,
+                                    style = MaterialTheme.typography.labelMedium.ltrNum(),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Text(stringResource(R.string.router_info), style = MaterialTheme.typography.titleMedium)
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        ) {
+            Column(Modifier.padding(6.dp)) {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.router_model)) },
+                    trailingContent = {
+                        Text(
+                            routerModel?.ifBlank { "—" } ?: "—",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall.ltrNum(),
+                        )
+                    }
+                )
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.app_version)) },
+                    trailingContent = {
+                        Text(
+                            appVersion,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall.ltrNum(),
+                        )
+                    }
+                )
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.clear_cache), color = WifiBlue) },
+                    modifier = Modifier.clickable { onClearCache() }
                 )
             }
         }
@@ -853,7 +999,6 @@ private fun LiveThroughputCard(
     Card(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(R.string.live_throughput), style = MaterialTheme.typography.titleMedium)
@@ -882,7 +1027,6 @@ private fun QuotaCard(stats: QuotaStats?, onEdit: () -> Unit) {
     Card(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -900,10 +1044,9 @@ private fun QuotaCard(stats: QuotaStats?, onEdit: () -> Unit) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
                     Text(
                         stringResource(R.string.quota_remaining, "%.1f".format(Locale.US, stats.remainingGb)),
-                        fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         color = barColor,
-                        style = MaterialTheme.typography.titleLarge.tabular(),
+                        style = MaterialTheme.typography.displaySmall.ltrNum(),
                     )
                     Text(
                         stringResource(R.string.quota_cycle_left, stats.daysInCycleLeft),
@@ -954,6 +1097,8 @@ private fun DashboardView(
     phoneUsage: Pair<UsagePair, UsagePair>?,
     quotaStats: QuotaStats?,
     dailyUsage: List<DailyUsagePoint>,
+    peakToday: PeakToday?,
+    onRebootRequest: () -> Unit,
     pingStats: PingStats?,
     pingBusy: Boolean,
     onRunPing: () -> Unit,
@@ -1116,37 +1261,52 @@ private fun DashboardView(
                 }
             }
 
-            // Compact 2x2 KPI Grid
+            // Quick Actions row
+            item(key = "quick_actions", contentType = "actions") {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuickActionChip(
+                        modifier = Modifier.weight(1f),
+                        label = stringResource(if (pingBusy) R.string.ping_checking else R.string.ping_run),
+                        accent = WifiBlue,
+                        enabled = !pingBusy,
+                        onClick = onRunPing,
+                    )
+                    QuickActionChip(
+                        modifier = Modifier.weight(1f),
+                        label = stringResource(R.string.tab_network),
+                        accent = MaterialTheme.colorScheme.onSurface,
+                        onClick = { onNavigateTab(2) },
+                    )
+                    QuickActionChip(
+                        modifier = Modifier.weight(1f),
+                        label = stringResource(R.string.reboot_router),
+                        accent = WarningAmber,
+                        onClick = onRebootRequest,
+                    )
+                }
+            }
+
+            // Compact 3-tile KPI row: Online | Today | Remaining GB
             item(key = "kpi_grid", contentType = "kpi") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        KpiTile(
-                            modifier = Modifier.weight(1f).clickable { onNavigateTab(1) },
-                            label = stringResource(R.string.devices_kpi),
-                            value = "$onlineCount/${d.wifi?.maxClients ?: 32}",
-                            accent = DataGreen,
-                        )
-                        KpiTile(
-                            modifier = Modifier.weight(1f).clickable { onNavigateTab(3) },
-                            label = stringResource(R.string.usage_today),
-                            value = phoneUsage?.let { formatBytes(it.first.todayBytes) } ?: "—",
-                            accent = WifiBlue,
-                        )
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        KpiTile(
-                            modifier = Modifier.weight(1f).clickable { onNavigateTab(2) },
-                            label = d.ssid ?: stringResource(R.string.wifi),
-                            value = d.channel?.let { stringResource(R.string.channel, it) } ?: "—",
-                            accent = MaterialTheme.colorScheme.onSurface,
-                        )
-                        KpiTile(
-                            modifier = Modifier.weight(1f),
-                            label = d.wifiMode ?: stringResource(R.string.dsl_line),
-                            value = d.uptimeSec?.let { formatUptime(it) } ?: "—",
-                            accent = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    KpiTile(
+                        modifier = Modifier.weight(1f).clickable { onNavigateTab(1) },
+                        label = stringResource(R.string.devices_kpi),
+                        value = "$onlineCount/${d.wifi?.maxClients ?: 32}",
+                        accent = DataGreen,
+                    )
+                    KpiTile(
+                        modifier = Modifier.weight(1f).clickable { onNavigateTab(3) },
+                        label = stringResource(R.string.today),
+                        value = phoneUsage?.let { formatBytes(it.first.todayBytes) } ?: "—",
+                        accent = WifiBlue,
+                    )
+                    KpiTile(
+                        modifier = Modifier.weight(1f).clickable { onNavigateTab(3) },
+                        label = stringResource(R.string.monthly_quota),
+                        value = quotaStats?.let { "%.0f GB".format(Locale.US, it.remainingGb) } ?: "—",
+                        accent = MaterialTheme.colorScheme.onSurface,
+                    )
                 }
             }
 
@@ -1166,9 +1326,6 @@ private fun DashboardView(
 
             item(key = "live", contentType = "live") {
                 LiveThroughputCard(speedFlow, vm)
-            }
-            item(key = "ping", contentType = "ping") {
-                PingCard(pingStats, pingBusy, onRunPing)
             }
 
             if (previewDevices.isNotEmpty()) {
@@ -1192,6 +1349,38 @@ private fun DashboardView(
         if (tab == 3) {
             item(key = "quota", contentType = "quota") {
                 QuotaCard(quotaStats, onEditQuota)
+            }
+            if (peakToday != null) {
+                item(key = "peak_today", contentType = "peak") {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+                            Arrangement.SpaceBetween,
+                            Alignment.CenterVertically,
+                        ) {
+                            Text(stringResource(R.string.peak_today), style = MaterialTheme.typography.titleMedium)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "%.1f Mbps".format(Locale.US, peakToday.peakDownMbps),
+                                    color = WifiBlue,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.titleMedium.ltrNum(),
+                                )
+                                Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant) {
+                                    Text(
+                                        peakToday.peakHourLabel,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.labelMedium.ltrNum(),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if (dailyUsage.any { it.bytes > 0L }) {
                 item(key = "usage_7d", contentType = "usage_7d") {
@@ -1332,12 +1521,12 @@ private fun DashboardView(
                 )
                 Text(stringResource(if (dev.active) R.string.online else R.string.offline), color = accent)
                 Text(dev.name, style = MaterialTheme.typography.bodyMedium)
-                if (dev.ip.isNotBlank()) Text(dev.ip, style = MaterialTheme.typography.bodyMedium)
+                if (dev.ip.isNotBlank()) Text(dev.ip, style = MaterialTheme.typography.bodyMedium.ltrNum())
                 if (dev.mac.isNotBlank()) {
                     val vendor = remember(dev.mac) { MacVendorLookup.lookup(dev.mac) }
                     Text(
                         if (vendor != null) "${dev.mac} · $vendor" else dev.mac,
-                        style = MaterialTheme.typography.bodyMedium
+                        style = MaterialTheme.typography.bodyMedium.ltrNum()
                     )
                 }
                 if (dev.iface.isNotBlank()) Text(dev.iface, style = MaterialTheme.typography.bodyMedium)
@@ -1377,7 +1566,6 @@ private fun KpiTile(modifier: Modifier, label: String, value: String, accent: Co
         shape = RoundedCornerShape(16.dp),
         modifier = modifier,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
@@ -1389,7 +1577,7 @@ private fun KpiTile(modifier: Modifier, label: String, value: String, accent: Co
             )
             Text(
                 value,
-                style = MaterialTheme.typography.titleLarge.tabular(),
+                style = MaterialTheme.typography.titleLarge.ltrNum(),
                 color = accent,
                 maxLines = 1,
                 softWrap = false,
@@ -1450,10 +1638,10 @@ private fun DeviceCard(
     onRename: () -> Unit,
 ) {
     val accent = if (dev.active) DataGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-    val vendor = remember(dev.mac) { MacVendorLookup.lookup(dev.mac) }
-    val subtitle = remember(dev.name, dev.ip, dev.mac, dev.iface, customName, vendor) {
-        val base = dev.subtitle(customName)
-        if (vendor != null && base.isNotEmpty()) "$vendor · $base" else base
+    val nameColor = if (dev.active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+    val seenText = if (!dev.active) formatLastSeen(lastSeenMs) else null
+    val subtitle = remember(dev.ip, dev.active, seenText) {
+        if (dev.active) dev.ip.ifBlank { "—" } else (seenText ?: dev.ip.ifBlank { "—" })
     }
     val kindIcon = remember(dev.name, customName) {
         when (classifyDevice(dev.name, customName)) {
@@ -1463,12 +1651,9 @@ private fun DeviceCard(
             DeviceKind.OTHER -> R.drawable.ic_devices
         }
     }
-    val seenText = if (!dev.active) formatLastSeen(lastSeenMs) else null
-
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.clickable(onClick = onClick)
     ) {
         Row(
@@ -1486,24 +1671,17 @@ private fun DeviceCard(
                 Text(
                     customName ?: dev.name,
                     fontWeight = FontWeight.SemiBold,
-                    color = accent,
+                    color = nameColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     subtitle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.ltrNum(),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (seenText != null) {
-                    Text(
-                        seenText,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                        fontSize = 11.5.sp,
-                    )
-                }
             }
             IconButton(onClick = onRename, modifier = Modifier.size(40.dp)) {
                 Icon(
@@ -1562,7 +1740,6 @@ private fun UsageCard(
     Card(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.home_usage), style = MaterialTheme.typography.titleMedium)
@@ -1598,7 +1775,7 @@ private fun UsageRows(u: UsagePair, accent: Color) {
             Text(stringResource(R.string.today), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             Text(
                 formatBytes(u.todayBytes),
-                style = MaterialTheme.typography.titleLarge.tabular(),
+                style = MaterialTheme.typography.titleLarge.ltrNum(),
                 color = accent,
                 maxLines = 1,
                 softWrap = false,
@@ -1608,7 +1785,7 @@ private fun UsageRows(u: UsagePair, accent: Color) {
             Text(stringResource(R.string.this_month), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             Text(
                 formatBytes(u.monthBytes),
-                style = MaterialTheme.typography.titleLarge.tabular(),
+                style = MaterialTheme.typography.titleLarge.ltrNum(),
                 color = accent,
                 maxLines = 1,
                 softWrap = false,
@@ -1627,9 +1804,8 @@ private fun formatBytes(bytes: Long): String = when {
 private val NAV_ITEMS = listOf(
     R.drawable.ic_home to R.string.tab_home,
     R.drawable.ic_devices to R.string.tab_devices,
-    R.drawable.ic_wifi to R.string.wifi,
+    R.drawable.ic_wifi to R.string.tab_network,
     R.drawable.ic_bar_chart to R.string.tab_usage,
-    R.drawable.ic_settings to R.string.tab_settings,
 )
 
 @Composable
@@ -1703,7 +1879,6 @@ private fun PingCard(stats: PingStats?, busy: Boolean, onRun: () -> Unit) {
     Card(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -1731,7 +1906,7 @@ private fun PingMetric(modifier: Modifier, label: String, ms: Long?, accent: Col
         Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         Text(
             if (ms != null) "${ms}ms" else "—",
-            style = MaterialTheme.typography.titleMedium.tabular(),
+            style = MaterialTheme.typography.titleMedium.ltrNum(),
             color = accent,
             fontWeight = FontWeight.Bold,
         )
@@ -1746,7 +1921,6 @@ private fun Usage7DayChartCard(points: List<DailyUsagePoint>) {
     Card(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.usage_7days), style = MaterialTheme.typography.titleMedium)
@@ -1783,6 +1957,32 @@ private fun Usage7DayChartCard(points: List<DailyUsagePoint>) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun QuickActionChip(
+    modifier: Modifier,
+    label: String,
+    accent: Color,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = modifier.height(44.dp).clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, onClick = onClick),
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+            Text(
+                label,
+                color = if (enabled) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

@@ -12,6 +12,9 @@ import com.datapulse.app.router.Dashboard
 import com.datapulse.app.router.Device
 import com.datapulse.app.router.DeviceHistoryStore
 import com.datapulse.app.router.DeviceNames
+import com.datapulse.app.router.DisconnectEvent
+import com.datapulse.app.router.PeakToday
+import com.datapulse.app.router.RouterDiagnosticsStore
 import com.datapulse.app.router.GatewayDetector
 import com.datapulse.app.router.HomeUsageStore
 import com.datapulse.app.router.NewDeviceAlert
@@ -70,6 +73,8 @@ data class MainUiState(
     val bgMonitorEnabled: Boolean = false,
     val rebootBusy: Boolean = false,
     val rebootMsg: String? = null,
+    val disconnects: List<DisconnectEvent> = emptyList(),
+    val peakToday: PeakToday? = null,
     val initialized: Boolean = false,
 )
 
@@ -85,6 +90,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val quotaStore = QuotaStore(app)
     private val quotaAlert = QuotaAlert(app)
     val historyStore = DeviceHistoryStore(app)
+    private val diagnosticsStore = RouterDiagnosticsStore(app)
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -126,8 +132,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val qDay = quotaStore.resetDay()
                 val bgMon = store.bgMonitorEnabled()
                 val daily = homeUsageStore.last7Days()
+                val discs = diagnosticsStore.disconnects()
+                val peak = diagnosticsStore.peakToday()
                 val pass = store.password()
-                InitBundle(mode, dyn, lang, ip, user, names, seen, qGb, qDay, bgMon, daily, pass)
+                InitBundle(mode, dyn, lang, ip, user, names, seen, qGb, qDay, bgMon, daily, discs, peak, pass)
             }
             _uiState.update {
                 it.copy(
@@ -142,6 +150,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     quotaResetDay = initData.qDay,
                     bgMonitorEnabled = initData.bgMon,
                     dailyUsage = initData.daily,
+                    disconnects = initData.disconnects,
+                    peakToday = initData.peakToday,
                     initialized = true,
                 )
             }
@@ -161,6 +171,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val qDay: Int,
         val bgMon: Boolean,
         val daily: List<DailyUsagePoint>,
+        val disconnects: List<DisconnectEvent>,
+        val peakToday: PeakToday?,
         val pass: String?,
     )
 
@@ -236,6 +248,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     quotaAlert.check(qStats, quotaStore.resetDay())
                     val daily = homeUsageStore.last7Days()
                     val chAdv = ChannelAdvisor.suggest(getApplication(), r.dashboard.channel)
+                    val discs = diagnosticsStore.recordUptime(r.dashboard.uptimeSec, now)
+                    val peak = routerSpeed?.first?.let { diagnosticsStore.recordSpeedSample(it, now) } ?: diagnosticsStore.peakToday()
                     DataPulseWidget.saveSnapshot(
                         context = getApplication(),
                         onlineCount = r.dashboard.devices.count { it.active },
@@ -244,7 +258,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         status = r.dashboard.dslStatus ?: "OK",
                     )
                     DataPulseWidget.refreshAll(getApplication())
-                    PollSuccess(r.dashboard, home, phoneUpdated, phone, routerSpeed, fresh, seenUpdate, qStats, daily, chAdv)
+                    PollSuccess(r.dashboard, home, phoneUpdated, phone, routerSpeed, fresh, seenUpdate, qStats, daily, chAdv, discs, peak)
                 } else {
                     r
                 }
@@ -269,6 +283,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             quotaStats = outcome.quotaStats ?: s.quotaStats,
                             dailyUsage = outcome.daily,
                             channelAdvice = outcome.channelAdvice,
+                            disconnects = outcome.disconnects,
+                            peakToday = outcome.peakToday,
                             lastSeen = if (outcome.seenUpdate.isNotEmpty()) outcome.seenUpdate else s.lastSeen,
                             newDevices = if (outcome.fresh.isNotEmpty()) outcome.fresh else s.newDevices,
                         )
@@ -299,6 +315,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val quotaStats: QuotaStats?,
         val daily: List<DailyUsagePoint>,
         val channelAdvice: ChannelAdvice?,
+        val disconnects: List<DisconnectEvent>,
+        val peakToday: PeakToday?,
     )
 
     fun connectSaved(userInitiated: Boolean) {
@@ -323,6 +341,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 abs(cur.downMbps - d) > 0.03 || abs(cur.upMbps - u) > 0.03 || sec >= 1.0
             ) {
                 pushSpeed(d, u)
+                val peak = diagnosticsStore.recordSpeedSample(d, now)
+                if (peak != null && peak != _uiState.value.peakToday) {
+                    _uiState.update { it.copy(peakToday = peak) }
+                }
             }
         }
         return Triple(rx, tx, now)
@@ -456,4 +478,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearRebootMsg() { _uiState.update { it.copy(rebootMsg = null) } }
+
+    fun clearRouterCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            store.saveEndpoint("")
+            diagnosticsStore.clearAll()
+        }
+        client = null
+        clientIp = ""
+        lastCounter = null
+        _uiState.update { it.copy(disconnects = emptyList(), peakToday = null) }
+        connectSaved(userInitiated = true)
+    }
 }
