@@ -19,7 +19,12 @@ data class Dashboard(
     val dslStatus: String?, val downMbps: Double?, val upMbps: Double?,
     val downMaxMbps: Double?, val upMaxMbps: Double?, val snrDown: String?, val snrUp: String?,
     val devices: List<Device>, val ssid: String?, val channel: String?, val wifiMode: String?,
-    val uptimeSec: Long?, val model: String?, val wanCounterBytes: Long? = null, val wanRxBytes: Long? = null, val wanTxBytes: Long? = null,
+    val uptimeSec: Long?, val model: String?, val wifi: WifiSettings? = null, val wanCounterBytes: Long? = null, val wanRxBytes: Long? = null, val wanTxBytes: Long? = null,
+)
+data class WifiSettings(
+    val ssid: String = "", val channel: String = "Auto", val mode: String = "802.11b/g/n",
+    val power: String = "100%", val hideSsid: Boolean = false, val maxClients: Int = 32,
+    val endpoint: String = "", val raw: String = "",
 )
 sealed class RouterResult {
     data class Ok(val dashboard: Dashboard) : RouterResult()
@@ -34,9 +39,12 @@ sealed class RouterResult {
  * Wi-Fi candidates below (firmware varies; first parseable wins).
  * JSON may be wrapped in while(1);/* ... */ — stripped before parsing.
  */
-class RouterClient(private val ip: String) {
+class RouterClient(private val ip: String, cachedEndpoint: String = "",
+                   private val onEndpoint: (String) -> Unit = {}) {
     private var cookie: String = ""
-    private var scheme = "https"
+    private var scheme = cachedEndpoint.substringBefore("://", "https")
+    private var loginPath = cachedEndpoint.substringAfter("://", "").substringAfter("/", "")
+        .let { if (it.isBlank()) "" else "/$it" }
     private var lastStatus = 0
     private var lastSnippet = ""
 
@@ -103,13 +111,19 @@ class RouterClient(private val ip: String) {
         }
         return try {
             var param: String? = null; var token: String? = null; var detail = "no reply"
-            outer@ for (sch in listOf("https", "http")) {
+            val attempts = buildList {
+                if (loginPath.isNotBlank()) add(scheme to loginPath)
+                for (sch in listOf("https", "http"))
+                    for (path in listOf("/", "/html/index.html", "/index.html"))
+                        if (sch to path !in this) add(sch to path)
+            }
+            for ((sch, path) in attempts) {
                 scheme = sch; cookie = ""
-                for (path in listOf("/", "/html/index.html", "/index.html")) {
-                    val page = runCatching { request(path) }.getOrNull() ?: continue
-                    detail = "$sch$path HTTP $lastStatus: $lastSnippet"
-                    param = csrf(page, "csrf_param"); token = csrf(page, "csrf_token")
-                    if (param != null && token != null) break@outer
+                val page = runCatching { request(path) }.getOrNull() ?: continue
+                detail = "$sch$path HTTP $lastStatus: $lastSnippet"
+                param = csrf(page, "csrf_param"); token = csrf(page, "csrf_token")
+                if (param != null && token != null) {
+                    loginPath = path; onEndpoint("$sch://$ip$path"); break
                 }
             }
             if (param == null || token == null)
@@ -140,9 +154,10 @@ class RouterClient(private val ip: String) {
         val fDsl = pool.submit<JSONObject?> { runCatching { JSONObject(request("/api/ntwk/dslinfo")) }.getOrNull() }
         val fInfo = pool.submit<JSONObject?> { runCatching { JSONObject(request("/api/system/deviceinfo")) }.getOrNull() }
         val fDev = pool.submit<List<Device>> { parseDevices(runCatching { request("/api/system/HostInfo") }.getOrNull()) }
-        val fWifi = pool.submit<Triple<String?, String?, String?>?> { fetchWifi() }
+        val fWifi = pool.submit<WifiSettings?> { fetchWifi() }
         val fCounter = pool.submit<Pair<Long, Long>?> { fetchCounter() }
         val dsl = fDsl.get(); val info = fInfo.get()
+        val counterFallback = listOfNotNull(dsl, info).firstNotNullOfOrNull { findCounter(it.toString()) }
         val devices = fDev.get(); val wifi = fWifi.get(); val counter = fCounter.get()
         pool.shutdown()
         fun rate(o: JSONObject?, k: String) = o?.optDouble(k, Double.NaN)
@@ -156,11 +171,13 @@ class RouterClient(private val ip: String) {
             snrUp = dsl?.optString("UpstreamNoiseMargin")?.ifBlank { null }
                 ?: dsl?.optString("UpNoiseMargin")?.ifBlank { null },
             devices = devices,
-            ssid = wifi?.first, channel = wifi?.second, wifiMode = wifi?.third,
+            ssid = wifi?.ssid?.ifBlank { null }, channel = wifi?.channel,
+            wifiMode = wifi?.mode, wifi = wifi,
             uptimeSec = info?.optLong("UpTime", -1)?.takeIf { it >= 0 },
             model = info?.optString("DeviceName")?.ifBlank { null },
-            wanCounterBytes = counter?.let { it.first + it.second },
-            wanRxBytes = counter?.first, wanTxBytes = counter?.second,
+            wanCounterBytes = (counter ?: counterFallback)?.let { it.first + it.second },
+            wanRxBytes = (counter ?: counterFallback)?.first,
+            wanTxBytes = (counter ?: counterFallback)?.second,
         )
     }
 
@@ -182,6 +199,13 @@ class RouterClient(private val ip: String) {
         val paths = listOf(
             "/api/ntwk/wan_statistics", "/api/ntwk/statistics", "/api/system/statistics",
             "/api/ntwk/WanStatistics", "/api/ntwk/wan_info", "/api/ntwk/wan",
+            "/api/ntwk/statistics_info", "/api/system/statistics_info",
+            "/api/ntwk/interface_statistics", "/api/ntwk/lan_statistics",
+            "/api/ntwk/wlan_statistics", "/api/ntwk/dsl_statistics",
+            "/api/ntwk/waninfo", "/api/ntwk/WanInfo", "/api/ntwk/internet_status",
+            "/api/system/internet_status", "/api/ntwk/pppoe_info",
+            "/api/ntwk/wan_status", "/api/system/wan_status",
+            "/api/ntwk/traffic_statistics", "/api/system/traffic_statistics",
         )
         for (p in paths) {
             val raw = runCatching { request(p) }.getOrNull() ?: continue
@@ -208,8 +232,9 @@ class RouterClient(private val ip: String) {
                     val n = (v as? Number)?.toLong()
                         ?: v?.toString()?.toLongOrNull() ?: continue
                     val lk = k.lowercase()
-                    if ("byte" in lk && ("receiv" in lk || "down" in lk || lk.contains("rx"))) { rx += n; found = true }
-                    if ("byte" in lk && ("sent" in lk || "up" in lk || lk.contains("tx"))) { tx += n; found = true }
+                    val isBytes = "byte" in lk || "octet" in lk
+                    if (isBytes && ("receiv" in lk || "down" in lk || "rx" in lk || "in" == lk.takeLast(2))) { rx += n; found = true }
+                    if (isBytes && ("sent" in lk || "up" in lk || "tx" in lk)) { tx += n; found = true }
                 }
             }
         }
@@ -217,31 +242,126 @@ class RouterClient(private val ip: String) {
         return if (found && rx + tx > 0) rx to tx else null
     }
 
-    /** Returns (ssid, channel, mode); tries known HG-family Wi-Fi endpoints. */
-    private fun fetchWifi(): Triple<String?, String?, String?>? {
+
+    private fun objsOf(raw: String): List<JSONObject> {
+        val out = mutableListOf<JSONObject>()
+        fun add(o: JSONObject) {
+            out.add(o); val ks = o.keys()
+            while (ks.hasNext()) { val v = o.opt(ks.next())
+                if (v is JSONObject) add(v)
+                else if (v is JSONArray) for (i in 0 until v.length())
+                    v.optJSONObject(i)?.let { add(it) } }
+        }
+        runCatching { JSONObject(raw) }.getOrNull()?.let { add(it) }
+        runCatching { JSONArray(raw) }.getOrNull()?.let { a ->
+            for (i in 0 until a.length()) a.optJSONObject(i)?.let { add(it) } }
+        return out
+    }
+    private fun pick(o: JSONObject, keys: List<String>): String? =
+        keys.firstNotNullOfOrNull { o.optString(it).ifBlank { null } }
+
+    /** Full Wi-Fi settings; tries known HG-family endpoints, nested scan. */
+    fun fetchWifi(): WifiSettings? {
         val paths = listOf(
             "/api/ntwk/wlan_basic_settings", "/api/ntwk/wlan_settings",
             "/api/ntwk/WlanBasicSettings", "/api/system/wizard_wifi",
+            "/api/ntwk/wifi_basic_settings", "/api/ntwk/wlan_info",
+            "/api/ntwk/wireless_settings", "/api/system/wlan_settings",
         )
         for (p in paths) {
             val raw = runCatching { request(p) }.getOrNull() ?: continue
-            val objs = mutableListOf<JSONObject>()
-            runCatching { JSONObject(raw) }.getOrNull()?.let { objs.add(it) }
-            runCatching { JSONArray(raw) }.getOrNull()?.let { a ->
-                for (i in 0 until a.length()) a.optJSONObject(i)?.let { objs.add(it) }
-            }
-            for (o in objs) {
-                val ssid = listOf("SSID", "Ssid", "WifiSsid", "WlanSSID", "ssid")
-                    .firstNotNullOfOrNull { o.optString(it).ifBlank { null } }
-                if (ssid != null) {
-                    val ch = listOf("Channel", "WlanChannel", "channel")
-                        .firstNotNullOfOrNull { o.optString(it).ifBlank { null } }
-                    val mode = listOf("Standard", "WlanStandard", "Mode", "WifiMode", "wifimode")
-                        .firstNotNullOfOrNull { o.optString(it).ifBlank { null } }
-                    return Triple(ssid, ch, mode)
-                }
+            for (o in objsOf(raw)) {
+                val ssid = pick(o, listOf("SSID","Ssid","WifiSsid","WlanSSID","ssid","SSIDName")) ?: continue
+                val chRaw = pick(o, listOf("Channel","WlanChannel","channel","CurrentChannel")) ?: "Auto"
+                val modeRaw = pick(o, listOf("Standard","WlanStandard","Mode","WifiMode","wifimode","RadioMode")) ?: ""
+                val powerRaw = pick(o, listOf("TxPower","TransmitPower","Power","WlanPower","txpower")) ?: "100"
+                val hideRaw = pick(o, listOf("HideSSID","SSIDHide","Hidden","HideSsid","BroadcastSSID")) ?: "0"
+                val maxRaw = pick(o, listOf("MaxClients","MaxStationNum","MaxUserNum","MaxAssoc","maxclients")) ?: "32"
+                return WifiSettings(
+                    ssid = ssid,
+                    channel = if (chRaw == "0") "Auto" else chRaw,
+                    mode = normalizeMode(modeRaw),
+                    power = powerRaw.filter { it.isDigit() }.ifBlank { "100" } + "%",
+                    hideSsid = hideRaw in listOf("1","true","True"),
+                    maxClients = maxRaw.filter { it.isDigit() }.toIntOrNull() ?: 32,
+                    endpoint = p, raw = o.toString(),
+                )
             }
         }
         return null
+    }
+    private fun normalizeMode(m: String): String {
+        val s = m.lowercase().replace("802.11", "").trim()
+        return when (s) { "b/g/n","bgn" -> "802.11b/g/n"; "b/g","bg" -> "802.11b/g"
+            "g" -> "802.11g"; "b" -> "802.11b"; else -> if (m.isBlank()) "802.11b/g/n" else m }
+    }
+
+    /**
+     * Real router write with confirm handled by UI; read-back verification here.
+     * Preserves the router's own raw object/keys, changes only known fields.
+     * Returns null on verified success, else a detail string (no password).
+     */
+    fun applyWifi(user: String, password: String, want: WifiSettings,
+                  newPassword: String): String? {
+        // Ensure a live session.
+        val probe = fetch(user, password)
+        if (probe is RouterResult.Fail) return "login: " + probe.detail
+        val current = (probe as RouterResult.Ok).dashboard.wifi
+            ?: return "wifi settings not reported by firmware"
+        // Fresh CSRF from an authenticated page.
+        var param: String? = null; var token: String? = null
+        for (path in listOf("/html/advance.html", "/", "/html/index.html")) {
+            val page = runCatching { request(path) }.getOrNull() ?: continue
+            param = csrf(page, "csrf_param"); token = csrf(page, "csrf_token")
+            if (param != null && token != null) break
+        }
+        if (param == null || token == null) return "csrf not found"
+        val data = runCatching { JSONObject(current.raw) }.getOrNull() ?: JSONObject()
+        fun setAny(keys: List<String>, value: Any, fallback: String) {
+            val k = keys.firstOrNull { data.has(it) } ?: fallback
+            // Keep original JSON type where numeric.
+            val orig = data.opt(k)
+            data.put(k, if (orig is Number && value is String)
+                value.filter { it.isDigit() }.toLongOrNull() ?: value else value)
+        }
+        setAny(listOf("SSID","Ssid","WifiSsid","WlanSSID","ssid"), want.ssid, "SSID")
+        setAny(listOf("Channel","WlanChannel","channel"),
+            if (want.channel == "Auto") "0" else want.channel, "Channel")
+        val rawMode = pick(data, listOf("Standard","Mode","WifiMode")) ?: ""
+        setAny(listOf("Standard","WlanStandard","Mode","WifiMode","RadioMode"),
+            if ("802" in rawMode) want.mode else want.mode.removePrefix("802.11"), "Standard")
+        setAny(listOf("TxPower","TransmitPower","Power","WlanPower"),
+            want.power.filter { it.isDigit() }, "TxPower")
+        setAny(listOf("HideSSID","SSIDHide","Hidden","HideSsid"),
+            if (want.hideSsid) "1" else "0", "HideSSID")
+        setAny(listOf("MaxClients","MaxStationNum","MaxUserNum","MaxAssoc"),
+            want.maxClients.toString(), "MaxClients")
+        if (newPassword.isNotBlank())
+            setAny(listOf("WpaPsk","WPAPSK","WifiPassword","Password","Key","Psk"),
+                newPassword, "WpaPsk")
+        val body = JSONObject().apply {
+            put("csrf", JSONObject().put("csrf_param", param).put("csrf_token", token))
+            put("data", data)
+        }.toString()
+        val targets = listOf(current.endpoint,
+            "/api/ntwk/wlan_basic_settings", "/api/ntwk/wlan_settings",
+            "/api/ntwk/set_wlan_basic_settings").filter { it.isNotBlank() }.distinct()
+        var detail = "no write reply"
+        for (target in targets) {
+            val reply = runCatching { request(target, body) }.getOrNull() ?: continue
+            detail = "$target HTTP $lastStatus: $lastSnippet"
+            val err = runCatching { JSONObject(reply).optString("errorCategory") }.getOrNull()
+            if (err == "ok" || lastStatus in 200..204) {
+                Thread.sleep(1500)
+                val back = fetchWifi() ?: return "applied, read-back unavailable"
+                val ok = back.ssid == want.ssid &&
+                    (want.channel == "Auto" || back.channel == want.channel) &&
+                    back.mode == want.mode && back.power == want.power &&
+                    back.hideSsid == want.hideSsid && back.maxClients == want.maxClients
+                return if (ok) null else
+                    "read-back mismatch: ${back.ssid} ch=${back.channel} ${back.mode} ${back.power} hide=${back.hideSsid} max=${back.maxClients}"
+            }
+        }
+        return detail
     }
 }

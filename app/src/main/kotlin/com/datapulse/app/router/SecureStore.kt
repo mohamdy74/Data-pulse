@@ -52,6 +52,8 @@ class SecureStore(context: Context) {
     fun ip(): String = prefs.getString("ip", "192.168.1.1") ?: "192.168.1.1"
     fun user(): String = prefs.getString("user", "admin") ?: "admin"
     fun password(): String? = decrypt(prefs.getString("pass", null))
+    fun endpoint(): String = prefs.getString("endpoint", "") ?: ""
+    fun saveEndpoint(e: String) { prefs.edit().putString("endpoint", e).apply() }
     fun clear() { prefs.edit().clear().apply() }
     private companion object { const val ALIAS = "datapulse_router_key" }
 }

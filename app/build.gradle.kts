@@ -9,10 +9,32 @@ android {
         applicationId = "com.datapulse.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.2.6"
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 10) + 100
+        versionName = "0.3." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+    }
+    signingConfigs {
+        create("stableDebug") {
+            // Decode committed debug keystore (debug-only key) so every CI
+            // build shares one signature: updates install over the old app.
+            val b64 = file("debug.keystore.b64")
+            val ks = file("debug.keystore")
+            if (b64.exists() && !ks.exists()) {
+                val clean = b64.readText().replace(Regex("\\s"), "")
+                ks.writeBytes(java.util.Base64.getMimeDecoder().decode(clean))
+            }
+            if (ks.exists()) {
+                storeFile = ks
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+                storeType = "PKCS12"
+            }
+        }
     }
     buildTypes {
+        getByName("debug") {
+            if (file("debug.keystore.b64").exists()) signingConfig = signingConfigs.getByName("stableDebug")
+        }
         release { isMinifyEnabled = false }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

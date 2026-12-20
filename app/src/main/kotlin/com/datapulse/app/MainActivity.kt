@@ -12,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +49,10 @@ import com.datapulse.app.router.UsagePair
 import com.datapulse.app.router.RouterClient
 import com.datapulse.app.router.RouterResult
 import com.datapulse.app.router.SecureStore
+import com.datapulse.app.router.WifiSettings
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.ui.text.input.VisualTransformation
 import com.datapulse.app.ui.theme.DataGreen
 import com.datapulse.app.ui.theme.DataPulseTheme
 import com.datapulse.app.ui.theme.WifiBlue
@@ -58,6 +64,14 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 120Hz: prefer the fastest display mode the panel offers.
+        if (android.os.Build.VERSION.SDK_INT >= 30) runCatching {
+            val mode = display?.supportedModes?.maxByOrNull { it.refreshRate }
+            window.attributes = window.attributes.apply {
+                preferredRefreshRate = 120f
+                if (mode != null) preferredDisplayModeId = mode.modeId
+            }
+        }
         enableEdgeToEdge()
         setContent { DataPulseApp() }
     }
@@ -86,12 +100,11 @@ fun DataPulseApp() {
     val newDeviceAlert = remember { NewDeviceAlert(context) }
     var newDevices by remember { mutableStateOf<List<Device>>(emptyList()) }
     var showAbout by remember { mutableStateOf(false) }
+    var showWifi by remember { mutableStateOf(false) }
+    var wifiMsg by remember { mutableStateOf<String?>(null) }
+    var wifiBusy by remember { mutableStateOf(false) }
     val notifPerm = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()) { }
-    LaunchedEffect(Unit) {
-        if (android.os.Build.VERSION.SDK_INT >= 33)
-            notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-    }
     var customNames by remember { mutableStateOf(deviceNames.all()) }
     fun connect(ip: String, user: String, pass: String, save: Boolean) {
         if (loading) return
@@ -99,7 +112,7 @@ fun DataPulseApp() {
         scope.launch {
             // Network + Keystore encryption off the main thread: no hang on tap.
             val result = withContext(Dispatchers.IO) {
-                if (client == null || clientIp != ip) { client = RouterClient(ip); clientIp = ip }
+                if (client == null || clientIp != ip) { client = RouterClient(ip, store.endpoint()) { store.saveEndpoint(it) }; clientIp = ip }
                 val r = client!!.fetch(user, pass)
                 if (r is RouterResult.Ok) {
                     if (save) store.save(ip, user, pass)
@@ -175,9 +188,31 @@ fun DataPulseApp() {
                         onRename = { mac, name ->
                             deviceNames.set(mac, name); customNames = deviceNames.all()
                         },
+                        onWifiSettings = { showWifi = true },
+                        onEnableAlerts = {
+                            if (android.os.Build.VERSION.SDK_INT >= 33)
+                                notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        },
                         onLogout = { scope.launch(Dispatchers.IO) { store.clear() }; dashboard = null })
                 }
             }
+        }
+        if (showWifi && dashboard?.wifi != null) {
+            WifiSettingsScreen(initial = dashboard!!.wifi!!, busy = wifiBusy, message = wifiMsg,
+                onBack = { showWifi = false; wifiMsg = null },
+                onApply = { want, newPass ->
+                    wifiBusy = true; wifiMsg = null
+                    scope.launch {
+                        val err = withContext(Dispatchers.IO) {
+                            val saved = store.password()
+                            if (saved == null || client == null) "login required"
+                            else client!!.applyWifi(store.user(), saved, want, newPass)
+                        }
+                        wifiBusy = false
+                        wifiMsg = err ?: "OK"
+                        if (err == null) connectSaved()
+                    }
+                })
         }
         if (showAbout) AboutDialog { showAbout = false }
     }
@@ -188,10 +223,10 @@ private fun AboutDialog(onDismiss: () -> Unit) {
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.about)) },
         text = {
-            Column(Modifier.fillMaxWidth(),
+            Column(Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 listOf(R.string.guide_usage, R.string.guide_devices,
-                    R.string.guide_live, R.string.guide_privacy).forEach { id ->
+                    R.string.guide_live, R.string.guide_wifi, R.string.guide_notif, R.string.guide_privacy).forEach { id ->
                     Text(stringResource(id), lineHeight = 22.sp)
                 }
             }
@@ -207,39 +242,52 @@ private fun LoginCard(store: SecureStore, loading: Boolean, error: RouterResult.
     var ip by remember { mutableStateOf(store.ip()) }
     var user by remember { mutableStateOf(store.user()) }
     var pass by remember { mutableStateOf("") }
-    Card(shape = RoundedCornerShape(22.dp),
+    Card(shape = RoundedCornerShape(26.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(stringResource(R.string.router_login), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            OutlinedTextField(ip, { ip = it }, label = { Text(stringResource(R.string.router_ip)) },
-                singleLine = true, enabled = !loading, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(user, { user = it }, label = { Text(stringResource(R.string.username)) },
-                singleLine = true, enabled = !loading, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(pass, { pass = it }, label = { Text(stringResource(R.string.password)) },
-                singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth())
+        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            Box(Modifier.size(64.dp).clip(CircleShape)
+                    .background(WifiBlue.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Wifi, null, tint = WifiBlue, modifier = Modifier.size(32.dp))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(R.string.router_login), fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.login_hint),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 14.sp, lineHeight = 20.sp)
+            }
+            PrettyField(stringResource(R.string.router_ip), ip, { ip = it })
+            PrettyField(stringResource(R.string.username), user, { user = it })
+            PrettyField(stringResource(R.string.password), pass, { pass = it }, password = true)
             if (error != null) {
-                Text(
-                    stringResource(when (error.kind) {
-                        RouterResult.Kind.BAD_CREDENTIALS -> R.string.bad_credentials
-                        RouterResult.Kind.UNREACHABLE -> R.string.unreachable
-                        RouterResult.Kind.UNKNOWN -> R.string.unknown_error
-                    }), color = MaterialTheme.colorScheme.error)
-                if (error.detail.isNotBlank()) Text(error.detail,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), fontSize = 12.sp)
+                Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.12f))) {
+                    Column(Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(stringResource(when (error.kind) {
+                            RouterResult.Kind.BAD_CREDENTIALS -> R.string.bad_credentials
+                            RouterResult.Kind.UNREACHABLE -> R.string.unreachable
+                            RouterResult.Kind.UNKNOWN -> R.string.unknown_error
+                        }), color = MaterialTheme.colorScheme.error, lineHeight = 20.sp)
+                        if (error.detail.isNotBlank()) Text(error.detail,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    }
+                }
             }
             Button(onClick = { onConnect(ip.trim(), user.trim(), pass) },
-                enabled = !loading && pass.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                enabled = !loading && pass.isNotEmpty(),
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(containerColor = WifiBlue),
+                modifier = Modifier.fillMaxWidth().height(54.dp)) {
                 if (loading) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary)
+                        color = Color.White)
                     Spacer(Modifier.width(10.dp))
                 }
-                Text(stringResource(if (loading) R.string.connecting else R.string.connect))
+                Text(stringResource(if (loading) R.string.connecting else R.string.connect),
+                    fontSize = 17.sp, fontWeight = FontWeight.Bold)
             }
-            Text(stringResource(R.string.login_hint),
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), fontSize = 13.sp)
         }
     }
 }
@@ -249,7 +297,8 @@ private fun DashboardView(d: Dashboard, customNames: Map<String, String>,
                           homeUsage: UsagePair?, phoneUsage: Pair<UsagePair, UsagePair>?,
                           liveDown: Double?, liveUp: Double?, newDevices: List<Device>,
                           onDismissNew: () -> Unit, onGrantUsage: () -> Unit,
-                          onRename: (String, String) -> Unit, onLogout: () -> Unit) {
+                          onRename: (String, String) -> Unit, onWifiSettings: () -> Unit,
+                          onEnableAlerts: () -> Unit, onLogout: () -> Unit) {
     var renaming by remember { mutableStateOf<Device?>(null) }
     val online = d.devices.count { it.active }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -266,7 +315,10 @@ private fun DashboardView(d: Dashboard, customNames: Map<String, String>,
                         Text(newDevices.joinToString(", ") { it.name },
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    TextButton(onClick = onDismissNew) { Text(stringResource(R.string.dismiss)) }
+                    Column {
+                        TextButton(onClick = onEnableAlerts) { Text(stringResource(R.string.enable_alerts)) }
+                        TextButton(onClick = onDismissNew) { Text(stringResource(R.string.dismiss)) }
+                    }
                 }
             }
         }
@@ -312,6 +364,10 @@ private fun DashboardView(d: Dashboard, customNames: Map<String, String>,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                     d.channel?.let { Text(stringResource(R.string.channel, it)) }
                     d.wifiMode?.let { Text(stringResource(R.string.mode, it)) }
+                    if (d.wifi != null) Button(onClick = onWifiSettings,
+                        modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.wifi_settings))
+                    }
                 }
             }
         }
