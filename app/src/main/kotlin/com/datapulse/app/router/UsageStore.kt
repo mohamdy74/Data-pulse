@@ -37,6 +37,9 @@ class HomeUsageStore(context: Context) {
     @Volatile private var todayBytesCache: Long = 0L
     @Volatile private var monthBytesCache: Long = 0L
     @Volatile private var loaded: Boolean = false
+    @Volatile private var cachedHistoryDay: String? = null
+    @Volatile private var cachedHistoryToday: Long = -1L
+    @Volatile private var cachedHistory: List<DailyUsagePoint> = emptyList()
 
     private fun ensureLoaded() {
         if (loaded) return
@@ -98,14 +101,18 @@ class HomeUsageStore(context: Context) {
     }
 
     fun last7Days(): List<DailyUsagePoint> {
-        val today = LocalDate.now()
+        ensureLoaded()
+        val todayDate = LocalDate.now()
+        val today = todayDate.toString()
+        if (cachedHistoryDay == today && cachedHistoryToday == todayBytesCache && cachedHistory.isNotEmpty()) {
+            return cachedHistory
+        }
         val out = ArrayList<DailyUsagePoint>(7)
         for (offset in 6 downTo 0) {
-            val d = today.minusDays(offset.toLong())
-            val key = "hist_${d}"
-            val label = "${d.dayOfMonth}/${d.monthValue}"
-            out.add(DailyUsagePoint(label, prefs.getLong(key, 0L)))
+            val d = todayDate.minusDays(offset.toLong())
+            out.add(DailyUsagePoint("${d.dayOfMonth}/${d.monthValue}", prefs.getLong("hist_$d", 0L)))
         }
+        cachedHistoryDay = today; cachedHistoryToday = todayBytesCache; cachedHistory = out
         return out
     }
 

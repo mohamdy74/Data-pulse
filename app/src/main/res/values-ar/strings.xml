@@ -232,6 +232,8 @@
     <string name="device_group">المجموعة</string>
     <string name="dns_title">تغيير DNS سريع</string>
     <string name="dns_auto">تلقائي من الشركة</string>
+    <string name="dns_family">CleanBrowsing العائلي</string>
+    <string name="dns_family_hint">مقفول على الحماية العائلية فقط (185.228.168.168 / 185.228.169.168)</string>
     <string name="dns_ok">تم إرسال إعدادات DNS للراوتر</string>
     <string name="dns_failed">ما قدرناش نغيّر DNS: %1$s</string>
     <string name="update_available">تحديث متاح: v%1$s</string>

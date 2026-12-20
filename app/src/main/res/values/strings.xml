@@ -232,6 +232,8 @@
     <string name="device_group">Group</string>
     <string name="dns_title">Quick DNS</string>
     <string name="dns_auto">ISP Auto</string>
+    <string name="dns_family">CleanBrowsing Family</string>
+    <string name="dns_family_hint">Locked to family-safe filtering (185.228.168.168 / 185.228.169.168)</string>
     <string name="dns_ok">DNS rule sent to router</string>
     <string name="dns_failed">Could not set DNS: %1$s</string>
     <string name="update_available">Update available: v%1$s</string>

@@ -3669,6 +3669,7 @@ private fun QuickDnsCard(onPick: (String, String) -> Unit) {
     ) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(R.string.dns_title), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.dns_family_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 presets.forEach { (label, p1, p2) ->
                     FilterChip(

@@ -39,6 +39,7 @@ import com.datapulse.app.router.QuotaStats
 import com.datapulse.app.widget.DataPulseWidget
 import com.datapulse.app.router.QuotaStore
 import com.datapulse.app.router.RouterClient
+import com.datapulse.app.router.RouterParsers
 import com.datapulse.app.router.RouterResult
 import com.datapulse.app.router.RouterPingResult
 import com.datapulse.app.router.RouterTraceResult
@@ -175,6 +176,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var pendingManualRefresh: Boolean = false
     @Volatile private var consecutiveFailures: Int = 0
     @Volatile private var speedVersion: Long = 0L
+    @Volatile private var lastWidgetKey: String = ""
+    @Volatile private var lastWidgetAt: Long = 0L
+    @Volatile private var lastAdviceChannel: String? = null
+    @Volatile private var lastAdviceValue: ChannelAdvice? = null
 
     private var lastDismissedDevices: List<Device> = emptyList()
 
@@ -344,17 +349,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val qStats = quotaBasis?.let { quotaStore.compute(it) }
                     quotaAlert.check(qStats, quotaStore.resetDay())
                     val daily = homeUsageStore.last7Days()
-                    val chAdv = ChannelAdvisor.suggest(getApplication(), r.dashboard.channel)
+                    val chAdv = if (r.dashboard.channel == lastAdviceChannel && lastAdviceValue != null) lastAdviceValue
+                    else ChannelAdvisor.suggest(getApplication(), r.dashboard.channel).also {
+                        lastAdviceChannel = r.dashboard.channel; lastAdviceValue = it
+                    }
                     val discs = diagnosticsStore.recordUptime(r.dashboard.uptimeSec, now)
                     val peak = routerSpeed?.first?.let { diagnosticsStore.recordSpeedSample(it, now) } ?: diagnosticsStore.peakToday()
-                    DataPulseWidget.saveSnapshot(
-                        context = getApplication(),
-                        onlineCount = r.dashboard.devices.count { it.active },
-                        maxClients = r.dashboard.wifi?.maxClients ?: 32,
-                        todayBytes = home?.todayBytes ?: 0L,
-                        status = r.dashboard.dslStatus ?: "OK",
-                    )
-                    DataPulseWidget.refreshAll(getApplication())
+                    val onlineCount = r.dashboard.devices.count { it.active }
+                    val maxClients = r.dashboard.wifi?.maxClients ?: 32
+                    val todayBytes = home?.todayBytes ?: 0L
+                    val statusStr = r.dashboard.dslStatus ?: "OK"
+                    val widgetKey = "$onlineCount|$maxClients|$todayBytes|$statusStr"
+                    if (widgetKey != lastWidgetKey || now - lastWidgetAt > 30_000L) {
+                        lastWidgetKey = widgetKey; lastWidgetAt = now
+                        DataPulseWidget.saveSnapshot(getApplication(), onlineCount, maxClients, todayBytes, statusStr)
+                        DataPulseWidget.refreshAll(getApplication())
+                    }
                     PollSuccess(r.dashboard, home, phoneUpdated, phone, routerSpeed, fresh, seenUpdate, qStats, daily, chAdv, discs, peak)
                 } else {
                     r
@@ -808,6 +818,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun applyDns(primary: String, secondary: String) {
+        if (!RouterParsers.isFamilyDns(primary, secondary)) {
+            _uiState.update { it.copy(dnsMsg = "only CleanBrowsing Family DNS is allowed") }
+            return
+        }
         viewModelScope.launch {
             val err = withContext(Dispatchers.IO) {
                 val pass = store.password()
