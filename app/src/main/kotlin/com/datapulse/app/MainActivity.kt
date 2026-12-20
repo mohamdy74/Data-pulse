@@ -32,6 +32,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -717,6 +718,81 @@ private fun ConnectingSkeleton() {
 }
 
 @Composable
+@Composable
+private fun HelpTipButton(titleRes: Int, bodyRes: Int) {
+    var open by remember { mutableStateOf(false) }
+    IconButton(
+        onClick = { open = true },
+        modifier = Modifier.size(28.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .border(1.2.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "?",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(stringResource(titleRes)) },
+            text = { Text(stringResource(bodyRes)) },
+            confirmButton = {
+                TextButton(onClick = { open = false }) { Text(stringResource(R.string.help_close)) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SettingsTitleWithHelp(
+    titleRes: Int,
+    helpBodyRes: Int,
+    isMedium: Boolean = false,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            stringResource(titleRes),
+            style = if (isMedium) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+            color = tint,
+            modifier = Modifier.weight(1f),
+        )
+        HelpTipButton(titleRes, helpBodyRes)
+    }
+}
+
+@Composable
+private fun SettingsGroupHeader(titleRes: Int) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            stringResource(titleRes).uppercase(),
+            style = MaterialTheme.typography.labelMedium,
+            color = WifiBlue,
+            fontWeight = FontWeight.SemiBold,
+        )
+        HorizontalDivider(
+            modifier = Modifier.weight(1f),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+        )
+    }
+}
+
 private fun SettingsTab(
     themeMode: String,
     dynamicColor: Boolean,
@@ -847,7 +923,7 @@ private fun SettingsTab(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text(stringResource(R.string.preferences), style = MaterialTheme.typography.titleMedium)
+        SettingsTitleWithHelp(R.string.preferences, R.string.help_prefs, isMedium = true)
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -900,7 +976,7 @@ private fun SettingsTab(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(stringResource(R.string.system_info_title), style = MaterialTheme.typography.titleSmall)
+                    SettingsTitleWithHelp(R.string.system_info_title, R.string.help_sysinfo)
                     Text(
                         stringResource(
                             R.string.system_info_summary,
@@ -952,7 +1028,7 @@ private fun SettingsTab(
         ) {
             var diagHost by remember { mutableStateOf("1.1.1.1") }
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.diag_title), style = MaterialTheme.typography.titleSmall)
+                SettingsTitleWithHelp(R.string.diag_title, R.string.help_diag)
                 Text(
                     stringResource(R.string.diag_hint),
                     style = MaterialTheme.typography.bodySmall,
@@ -966,15 +1042,29 @@ private fun SettingsTab(
                     enabled = !diagBusy,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { onRouterPing(diagHost) }, enabled = !diagBusy && diagHost.isNotBlank()) {
-                        Text(stringResource(R.string.diag_ping))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onRouterPing(diagHost) },
+                            enabled = !diagBusy && diagHost.isNotBlank(),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(stringResource(R.string.diag_ping), maxLines = 1)
+                        }
+                        Button(
+                            onClick = { onRouterTraceroute(diagHost) },
+                            enabled = !diagBusy && diagHost.isNotBlank(),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(stringResource(R.string.diag_trace), maxLines = 1)
+                        }
                     }
-                    Button(onClick = { onRouterTraceroute(diagHost) }, enabled = !diagBusy && diagHost.isNotBlank()) {
-                        Text(stringResource(R.string.diag_trace))
-                    }
-                    Button(onClick = onLoadNeighborAps, enabled = !diagBusy) {
-                        Text(stringResource(R.string.diag_neighbors))
+                    OutlinedButton(
+                        onClick = onLoadNeighborAps,
+                        enabled = !diagBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.diag_neighbors), maxLines = 1)
                     }
                 }
                 if (diagBusy) Text(
@@ -1037,7 +1127,7 @@ private fun SettingsTab(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.logs_title), style = MaterialTheme.typography.titleSmall)
+                    SettingsTitleWithHelp(R.string.logs_title, R.string.help_logs)
                     Text(
                         stringResource(
                             R.string.logs_summary,
@@ -1166,6 +1256,7 @@ private fun SettingsTab(
             }
         }
 
+        SettingsGroupHeader(R.string.grp_line_security)
         if (parental != null) {
             var newDomain by remember { mutableStateOf("") }
             Card(
@@ -1174,7 +1265,7 @@ private fun SettingsTab(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(R.string.parental_title), style = MaterialTheme.typography.titleSmall)
+                    SettingsTitleWithHelp(R.string.parental_title, R.string.help_parental)
                     Text(
                         stringResource(
                             R.string.parental_summary,
@@ -1242,7 +1333,7 @@ private fun SettingsTab(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(R.string.security_title), style = MaterialTheme.typography.titleSmall)
+                    SettingsTitleWithHelp(R.string.security_title, R.string.help_security)
                     PrettyDropdown(
                         label = stringResource(R.string.firewall_level),
                         sub = stringResource(R.string.firewall_level_hint),
@@ -1265,8 +1356,13 @@ private fun SettingsTab(
                             Switch(
                                 checked = on,
                                 // Safe direction only: protections can be turned
-                                // on from the app, never off.
+                                // on from the app, never off. Show DataGreen when active!
                                 enabled = !on && !securityBusy,
+                                colors = SwitchDefaults.colors(
+                                    disabledCheckedTrackColor = DataGreen.copy(alpha = 0.8f),
+                                    disabledCheckedThumbColor = Color.White,
+                                    disabledCheckedBorderColor = DataGreen.copy(alpha = 0.8f),
+                                ),
                                 onCheckedChange = { if (it) onEnableFloodProtection(key) },
                             )
                         }
@@ -1351,7 +1447,7 @@ private fun SettingsTab(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(R.string.forwarding_title), style = MaterialTheme.typography.titleSmall)
+                    SettingsTitleWithHelp(R.string.forwarding_title, R.string.help_forwarding)
                     Text(
                         stringResource(
                             R.string.forwarding_summary,
@@ -1455,7 +1551,7 @@ private fun SettingsTab(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(R.string.services_title), style = MaterialTheme.typography.titleSmall)
+                    SettingsTitleWithHelp(R.string.services_title, R.string.help_services)
                     Text(
                         if (services.ddnsEnabled) stringResource(
                             R.string.ddns_on, services.ddnsProvider.ifBlank { "-" },
@@ -1571,6 +1667,7 @@ private fun SettingsTab(
                 )
             }
         }
+        SettingsGroupHeader(R.string.grp_sharing_advanced)
         if (share != null) {
             var ftpConfirm by remember { mutableStateOf(false) }
             var dlnaConfirm by remember { mutableStateOf(false) }
@@ -1581,7 +1678,7 @@ private fun SettingsTab(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(R.string.share_title), style = MaterialTheme.typography.titleSmall)
+                    SettingsTitleWithHelp(R.string.share_title, R.string.help_share)
                     Text(
                         stringResource(
                             if (share.ftpEnabled) R.string.share_ftp_on else R.string.share_ftp_off,
@@ -1740,7 +1837,7 @@ private fun SettingsTab(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(R.string.vpn_title), style = MaterialTheme.typography.titleSmall)
+                    SettingsTitleWithHelp(R.string.vpn_title, R.string.help_vpn)
                     Text(
                         stringResource(
                             if (vpn.tunnelEnabled) R.string.vpn_tunnel_on else R.string.vpn_tunnel_off,
@@ -1842,7 +1939,7 @@ private fun SettingsTab(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(R.string.routing_title), style = MaterialTheme.typography.titleSmall)
+                    SettingsTitleWithHelp(R.string.routing_title, R.string.help_routing)
                     Text(
                         stringResource(
                             R.string.routing_summary,
@@ -1932,7 +2029,8 @@ private fun SettingsTab(
                 )
             }
         }
-        Text(stringResource(R.string.profiles_title), style = MaterialTheme.typography.titleMedium)
+        SettingsGroupHeader(R.string.grp_account_router)
+        SettingsTitleWithHelp(R.string.profiles_title, R.string.help_profiles, isMedium = true)
         var profileLabel by remember { mutableStateOf("") }
         Card(
             shape = RoundedCornerShape(18.dp),
@@ -1978,7 +2076,7 @@ private fun SettingsTab(
                 }
             }
         }
-                Text(stringResource(R.string.disconnect_log), style = MaterialTheme.typography.titleMedium)
+                SettingsTitleWithHelp(R.string.disconnect_log, R.string.help_disconnects, isMedium = true)
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -2012,7 +2110,7 @@ private fun SettingsTab(
                 }
             }
         }
-        Text(stringResource(R.string.router_info), style = MaterialTheme.typography.titleMedium)
+        SettingsTitleWithHelp(R.string.router_info, R.string.help_router_info, isMedium = true)
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -2075,7 +2173,7 @@ private fun SettingsTab(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(stringResource(R.string.admin_pwd_title), style = MaterialTheme.typography.titleSmall)
+                SettingsTitleWithHelp(R.string.admin_pwd_title, R.string.help_admin_pwd)
                 Text(
                     stringResource(R.string.admin_pwd_hint),
                     style = MaterialTheme.typography.bodySmall,
@@ -2116,11 +2214,7 @@ private fun SettingsTab(
                 }
             }
         }
-        Text(
-            stringResource(R.string.danger_zone),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.error
-        )
+        SettingsTitleWithHelp(R.string.danger_zone, R.string.help_danger, isMedium = true, tint = MaterialTheme.colorScheme.error)
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -2375,6 +2469,7 @@ private fun LoginCard(
                             stringResource(
                                 when (error.kind) {
                                     RouterResult.Kind.BAD_CREDENTIALS -> R.string.bad_credentials
+                                    RouterResult.Kind.DUPLICATE_LOGIN -> R.string.duplicate_login
                                     RouterResult.Kind.UNREACHABLE -> R.string.unreachable
                                     RouterResult.Kind.UNKNOWN -> R.string.unknown_error
                                 }

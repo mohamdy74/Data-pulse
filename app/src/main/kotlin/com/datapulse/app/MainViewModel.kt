@@ -553,7 +553,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun detectGatewayIp(): String? = GatewayDetector.detect(getApplication())
 
     fun logout() {
-        viewModelScope.launch(Dispatchers.IO) { store.clear() }
+        val activeClient = client
+        client = null
+        clientIp = ""
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { activeClient?.logout() }
+            store.clear()
+        }
         consecutiveFailures = 0
         lastCounter = null
         historyCount = 0

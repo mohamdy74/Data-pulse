@@ -311,7 +311,7 @@ data class WifiSettings(
 sealed class RouterResult {
     data class Ok(val dashboard: Dashboard) : RouterResult()
     data class Fail(val kind: Kind, val detail: String = "") : RouterResult()
-    enum class Kind { BAD_CREDENTIALS, UNREACHABLE, UNKNOWN }
+    enum class Kind { BAD_CREDENTIALS, DUPLICATE_LOGIN, UNREACHABLE, UNKNOWN }
 }
 
 /**
@@ -513,11 +513,12 @@ class RouterClient(
             }.toString()
             val login = request("/api/system/user_login", body)
             val loginJson = runCatching { JSONObject(login) }.getOrNull()
-            if (loginJson?.optString("errorCategory") != "ok") {
-                return RouterResult.Fail(
-                    RouterResult.Kind.BAD_CREDENTIALS,
-                    "login HTTP $lastStatus: $lastSnippet"
-                )
+            val loginCat = loginJson?.optString("errorCategory").orEmpty()
+            if (loginCat.equals("Duplicate_login", ignoreCase = true)) {
+                return RouterResult.Fail(RouterResult.Kind.DUPLICATE_LOGIN)
+            }
+            if (loginCat != "ok") {
+                return RouterResult.Fail(RouterResult.Kind.BAD_CREDENTIALS)
             }
             RouterResult.Ok(fetchData(mode, forceWifi))
         } catch (e: Exception) {
@@ -529,6 +530,7 @@ class RouterClient(
     }
 
     @Volatile private var lastDsl: JSONObject? = null
+    @Volatile private var lastDevicesRaw: String? = null
     @Volatile private var lastDevices: List<Device> = emptyList()
     @Volatile private var wanDslCache: WanDslInfo? = null
     @Volatile private var wanDslAt: Long = 0L
@@ -579,13 +581,20 @@ class RouterClient(
         val fDev = async(Dispatchers.IO) {
             if (!wantDev) { freshDevices = false; lastDevices }
             else {
-                val parsed = parseDevices(runCatching { request("/api/system/HostInfo") }.getOrNull())
-                freshDevices = parsed.isNotEmpty()
-                if (parsed.isNotEmpty()) {
-                    lastDevices = parsed
-                    parsed
-                } else {
+                val raw = runCatching { request("/api/system/HostInfo") }.getOrNull()
+                if (!raw.isNullOrBlank() && raw == lastDevicesRaw && lastDevices.isNotEmpty()) {
+                    freshDevices = true
                     lastDevices
+                } else {
+                    val parsed = parseDevices(raw)
+                    freshDevices = parsed.isNotEmpty()
+                    if (parsed.isNotEmpty()) {
+                        lastDevicesRaw = raw
+                        lastDevices = parsed
+                        parsed
+                    } else {
+                        lastDevices
+                    }
                 }
             }
         }
@@ -960,10 +969,13 @@ class RouterClient(
             steps.add("SendSettings" to cfg)
         }
 
-        val target = "/api/ntwk/WlanBasic?showpass=false"
+        val primaryTarget = "/api/ntwk/WlanBasic"
+        val fallbackTarget = "/api/ntwk/WlanBasic?showpass=false"
         var chainedCsrf: Pair<String, String>? = null
         for ((action, cfg) in steps) {
             var reloginTried = false
+            var target = primaryTarget
+            var droppedRadio = false
             while (true) {
                 val (param, token) = chainedCsrf ?: freshCsrf() ?: return "csrf not found"
                 chainedCsrf = null
@@ -973,10 +985,19 @@ class RouterClient(
                     put("data", JSONObject().put("config2g", cfg))
                 }.toString()
                 val reply = runCatching { request(target, body) }.getOrNull()
-                    ?: return "no write reply ($action)"
+                if (reply == null) {
+                    // HG630 V2 may restart 2.4GHz radio immediately before returning HTTP 200.
+                    droppedRadio = true
+                    delay(3_000L)
+                    break
+                }
                 val status = lastStatus
                 val errCode = RouterParsers.extractErrCode(reply)
                 csrf(reply, "csrf_param")?.let { pp -> csrf(reply, "csrf_token")?.let { tt -> chainedCsrf = pp to tt } }
+                if (status == 404 && target == primaryTarget) {
+                    target = fallbackTarget
+                    continue
+                }
                 if (errCode == "1" && !reloginTried) {
                     reloginTried = true
                     clearCookies(); chainedCsrf = null
@@ -989,6 +1010,7 @@ class RouterClient(
                 if (status !in 200..204) return "HTTP $status action=$action via $target"
                 break
             }
+            if (droppedRadio) continue
             // Router UI polls wlaneffect every 1s until haseffective==true.
             for (attempt in 0 until 15) {
                 delay(1000)
@@ -1617,7 +1639,7 @@ class RouterClient(
     private fun redactLogContent(raw: String): String {
         var out = raw.trim()
         // "<hostname>-Wireless <MAC> is connected/disconnected." -> generic.
-        out = out.replace(Regex("^\\S+-Wireless\\b"), "Wireless device")
+        out = out.replace(Regex("^\\S+-Wirel\\w*\\b"), "Wireless device")
         out = out.replace(Regex("\\b[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}\\b"), "[MAC]")
         out = out.replace(Regex("\\b\\d{1,3}(\\.\\d{1,3}){3}\\b"), "[IP]")
         out = out.replace(Regex("\\b[0-9A-Fa-f]*::[0-9A-Fa-f:]*\\b"), "[IP]")
@@ -2633,5 +2655,18 @@ class RouterClient(
             if (!stillAdmin) return "new-password login works but admin account read-back mismatch"
         }
         return null
+    }
+
+    /** Clean HG630 V2 session logout (`POST /api/system/user_logout` with `{csrf}` only). */
+    fun logout() {
+        if (!hasCookie()) return
+        val pair = freshCsrf()
+        if (pair != null) {
+            val body = JSONObject()
+                .put("csrf", JSONObject().put("csrf_param", pair.first).put("csrf_token", pair.second))
+                .toString()
+            runCatching { request("/api/system/user_logout", body) }
+        }
+        clearCookies()
     }
 }
