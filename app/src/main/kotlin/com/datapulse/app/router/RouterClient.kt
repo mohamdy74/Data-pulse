@@ -271,7 +271,7 @@ class RouterClient(
         return String(out)
     }
 
-    suspend fun fetch(user: String, password: String): RouterResult {
+    suspend fun fetch(user: String, password: String, mode: FetchMode = FetchMode.ALL): RouterResult {
         if (hasCookie()) {
             val cached = runCatching { fetchData(mode) }.getOrNull()
             if (cached != null && (cached.dslStatus != null || cached.devices.isNotEmpty())) {
