@@ -351,8 +351,14 @@ class RouterClient(
         }
         val fDev = async(Dispatchers.IO) {
             if (!wantDev) lastDevices
-            else parseDevices(runCatching { request("/api/system/HostInfo") }.getOrNull()).also {
-                if (it.isNotEmpty()) lastDevices = it
+            else {
+                val parsed = parseDevices(runCatching { request("/api/system/HostInfo") }.getOrNull())
+                if (parsed.isNotEmpty()) {
+                    lastDevices = parsed
+                    parsed
+                } else {
+                    lastDevices
+                }
             }
         }
         val fWifi = async(Dispatchers.IO) {
@@ -698,27 +704,39 @@ class RouterClient(
 
         val targets = listOf(current.endpoint, "/api/ntwk/WlanBasic").filter { it.isNotBlank() }.distinct()
         var detail = "no write reply"
+        var bestErr: String? = null
         var chainedCsrf: Pair<String, String>? = null
         for (target in targets) {
             for (payload in payloads) {
-                val (param, token) = chainedCsrf ?: freshCsrf() ?: return "csrf not found"
+                val (param, token) = chainedCsrf ?: freshCsrf() ?: return bestErr ?: "csrf not found"
                 chainedCsrf = null
                 val body = JSONObject().apply {
                     put("csrf", JSONObject().put("csrf_param", param).put("csrf_token", token))
                     put("data", payload)
                 }.toString()
                 val reply = runCatching { request(target, body) }.getOrNull() ?: continue
+                val status = lastStatus
                 val err = runCatching { JSONObject(reply).optString("errorCategory") }.getOrNull()
                 val errCode = RouterParsers.extractErrCode(reply)
                 csrf(reply, "csrf_param")?.let { p -> csrf(reply, "csrf_token")?.let { t -> chainedCsrf = p to t } }
-                detail = "$target ${if (payload is JSONArray) "array" else "object"} HTTP $lastStatus" +
+                val stepDetail = "$target ${if (payload is JSONArray) "array" else "object"} HTTP $status" +
                     (errCode?.let { " errcode=$it" } ?: "") + (err?.takeIf { it.isNotBlank() }?.let { " $it" } ?: "")
+                // Do not let a 404 from a fallback endpoint overwrite a real HTTP 200 errcode reply.
+                if (status != 404 || bestErr == null) detail = stepDetail
                 // Fail fast on HTTP 200 with errcode=9003 (or any non-zero errcode) instead of sleeping 2.5s!
                 if (RouterParsers.isRouterError(err, errCode)) {
-                    if (errCode == "9003") detail = "errcode=9003 via $target (${reply.replace("\n", " ").take(100)})"
+                    if (errCode == "9003") {
+                        val keysStr = if (payload is JSONObject) touchedKeys.joinToString(",") else "array"
+                        val msg = "errcode=9003 keys=[$keysStr] via $target (${reply.replace("\n", " ").take(90)})"
+                        if (bestErr == null) bestErr = msg
+                        detail = msg
+                    } else if (bestErr == null && status != 404) {
+                        bestErr = stepDetail
+                    }
                     continue
                 }
-                if (err == "ok" || lastStatus in 200..204) {
+                if (status == 404) break
+                if (err == "ok" || status in 200..204) {
                     delay(2500)
                     wifiCache = null
                     wifiFailAt = 0
@@ -733,7 +751,7 @@ class RouterClient(
                 }
             }
         }
-        return detail
+        return bestErr ?: detail
     }
 
     suspend fun rebootRouter(user: String, password: String): String? {
@@ -778,6 +796,33 @@ class RouterClient(
             val failed = RouterParsers.isRouterError(err, errCode)
             if (!failed && (err == "ok" || lastStatus in 200..204)) return null
             lastDetail = "$p HTTP $lastStatus" + (errCode?.let { " errcode=$it" } ?: "")
+        }
+        return lastDetail
+    }
+
+    suspend fun setDns(user: String, password: String, primary: String, secondary: String): String? {
+        val probe = fetch(user, password, FetchMode.HOME)
+        if (probe is RouterResult.Fail) return "login: " + probe.detail
+        val (param, token) = freshCsrf() ?: return "csrf not found"
+        val dnsStr = listOf(primary.trim(), secondary.trim()).filter { it.isNotBlank() }.joinToString(",")
+        val payload = JSONObject()
+            .put("DNSServers", dnsStr)
+            .put("PrimaryDNS", primary.trim())
+            .put("SecondaryDNS", secondary.trim())
+        val body = JSONObject().apply {
+            put("csrf", JSONObject().put("csrf_param", param).put("csrf_token", token))
+            put("data", payload)
+        }.toString()
+        val paths = listOf("/api/ntwk/lan", "/api/ntwk/dhcp", "/api/ntwk/DhcpServer")
+        var lastDetail = "not supported by firmware"
+        for (p in paths) {
+            val reply = runCatching { request(p, body) }.getOrNull() ?: continue
+            val status = lastStatus
+            val err = runCatching { JSONObject(reply).optString("errorCategory") }.getOrNull()
+            val errCode = RouterParsers.extractErrCode(reply)
+            if (status == 404) continue
+            if (!RouterParsers.isRouterError(err, errCode) && (err == "ok" || status in 200..204)) return null
+            lastDetail = "$p HTTP $status" + (errCode?.let { " errcode=$it" } ?: "")
         }
         return lastDetail
     }

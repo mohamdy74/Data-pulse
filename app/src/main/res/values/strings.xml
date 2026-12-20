@@ -214,4 +214,26 @@
     <string name="unblock_device">Unblock MAC</string>
     <string name="block_ok">MAC filter rule sent to router</string>
     <string name="block_failed">Could not update MAC filter: %1$s</string>
+    <string name="speed_test_title">Real speed test</string>
+    <string name="speed_test_run">Run test</string>
+    <string name="speed_test_running">Measuring…</string>
+    <string name="speed_test_failed">Test failed — check internet</string>
+    <string name="tag_all">All</string>
+    <string name="tag_family">Family</string>
+    <string name="tag_work">Work</string>
+    <string name="tag_guest">Guest</string>
+    <string name="tag_iot">IoT</string>
+    <string name="device_group">Group</string>
+    <string name="dns_title">Quick DNS</string>
+    <string name="dns_auto">ISP Auto</string>
+    <string name="dns_ok">DNS rule sent to router</string>
+    <string name="dns_failed">Could not set DNS: %1$s</string>
+    <string name="update_available">Update available: v%1$s</string>
+    <string name="update_download">Download &amp; install</string>
+    <string name="update_downloading">Downloading… %1$d%%</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_up_to_date">You are on the latest version</string>
+    <string name="update_install_ready">Tap to install update</string>
+    <string name="update_permission_hint">Allow installing unknown apps, then tap install again</string>
+    <string name="stale_devices_hint">Showing cached devices</string>
 </resources>

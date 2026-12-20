@@ -53,3 +53,6 @@
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -keepnames class okhttp3.internal.publicsuffix.PublicSuffixDatabase
+
+# In-app updater
+-keep class com.datapulse.app.update.** { *; }

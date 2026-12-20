@@ -83,6 +83,8 @@ import com.datapulse.app.router.DisconnectEvent
 import com.datapulse.app.router.PeakToday
 import com.datapulse.app.router.QuotaStats
 import com.datapulse.app.router.RouterProfile
+import com.datapulse.app.update.AppUpdater
+import com.datapulse.app.update.UpdateInfo
 import com.datapulse.app.router.RouterResult
 import com.datapulse.app.router.UsagePair
 import com.datapulse.app.router.classifyDevice
@@ -226,12 +228,23 @@ fun DataPulseApp(
         }
     }
 
+    val currentAppVer = remember(context) {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.4.0" }.getOrDefault("0.4.0")
+    }
+    LaunchedEffect(Unit) { vm.checkForUpdates(currentAppVer) }
     LaunchedEffect(tab) { vm.setActiveTab(tab) }
     val anyScrolling = homeListState.isScrollInProgress ||
         devicesListState.isScrollInProgress ||
         usageListState.isScrollInProgress
     LaunchedEffect(anyScrolling) { vm.setScrolling(anyScrolling) }
 
+    val dnsOkMsg = stringResource(R.string.dns_ok)
+    LaunchedEffect(state.dnsMsg) {
+        val msg = state.dnsMsg ?: return@LaunchedEffect
+        val text = if (msg == "OK") dnsOkMsg else context.getString(R.string.dns_failed, msg)
+        snackbarHostState.showSnackbar(text, duration = SnackbarDuration.Short)
+        vm.clearDnsMsg()
+    }
     val blockOkMsg = stringResource(R.string.block_ok)
     LaunchedEffect(state.blockMsg) {
         val msg = state.blockMsg ?: return@LaunchedEffect
@@ -316,7 +329,7 @@ fun DataPulseApp(
                             Box(
                                 Modifier.size(8.dp)
                                     .clip(CircleShape)
-                                    .background(if (state.pollFailed) WarningAmber else DataGreen)
+                                    .background(if (state.pollFailed || state.devicesStale) WarningAmber else DataGreen)
                             )
                         }
                     }
@@ -411,6 +424,13 @@ fun DataPulseApp(
                                             onToggleAppLock = { vm.setAppLock(it) },
                                             onSaveProfile = { vm.saveCurrentProfile(it) },
                                             onSwitchProfile = { vm.switchProfile(it); showSettings = false; tab = 0 },
+                                            updateInfo = state.updateInfo,
+                                            updateProgress = state.updateProgress,
+                                            updateFile = state.updateFile,
+                                            updateUpToDate = state.updateUpToDate,
+                                            onCheckUpdate = { vm.checkForUpdates(appVersion) },
+                                            onDownloadUpdate = { vm.downloadAndInstallUpdate(it) },
+                                            onInstallUpdate = { AppUpdater.installApk(context, it) },
                                             onDeleteProfile = { vm.deleteProfile(it) },
                                             onClearCache = {
                                                 vm.clearRouterCache()
@@ -440,6 +460,13 @@ fun DataPulseApp(
                                                     onSetHours = { vm.setGuestReminder(it) },
                                                     onCancel = { vm.cancelGuestReminder() },
                                                 )
+                                                SpeedTestCard(
+                                                    mbps = state.speedTestMbps,
+                                                    busy = state.speedTestBusy,
+                                                    failed = state.speedTestError,
+                                                    onRun = { vm.runSpeedTest() },
+                                                )
+                                                QuickDnsCard(onPick = { p, s -> vm.applyDns(p, s) })
                                             }
                                         )
                                     }
@@ -479,6 +506,13 @@ fun DataPulseApp(
                                                 dailyUsage = state.dailyUsage,
                                                 peakToday = state.peakToday,
                                                 onRebootRequest = { showHomeRebootConfirm = true },
+                                                deviceTags = state.deviceTags,
+                                                onSetTag = { mac, tag -> vm.setDeviceTag(mac, tag) },
+                                                updateInfo = state.updateInfo,
+                                                updateProgress = state.updateProgress,
+                                                updateFile = state.updateFile,
+                                                onDownloadUpdate = { vm.downloadAndInstallUpdate(it) },
+                                                onInstallUpdate = { AppUpdater.installApk(context, it) },
                                                 onBlockDevice = { mac, block -> vm.setDeviceBlocked(mac, block) },
                                                 pingStats = state.pingStats,
                                                 pingBusy = state.pingBusy,
@@ -625,6 +659,13 @@ private fun SettingsTab(
     onToggleAppLock: (Boolean) -> Unit,
     onSaveProfile: (String) -> Unit,
     onSwitchProfile: (RouterProfile) -> Unit,
+    updateInfo: UpdateInfo?,
+    updateProgress: Int?,
+    updateFile: java.io.File?,
+    updateUpToDate: Boolean,
+    onCheckUpdate: () -> Unit,
+    onDownloadUpdate: (UpdateInfo) -> Unit,
+    onInstallUpdate: (java.io.File) -> Unit,
     onDeleteProfile: (String) -> Unit,
     onClearCache: () -> Unit,
     onReboot: () -> Unit,
@@ -798,6 +839,23 @@ private fun SettingsTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall.ltrNum(),
                         )
+                    }
+                )
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.update_check), color = WifiBlue) },
+                    trailingContent = {
+                        when {
+                            updateProgress != null -> Text("${updateProgress}%", color = WifiBlue, style = MaterialTheme.typography.bodySmall.ltrNum())
+                            updateInfo != null -> Text("v${updateInfo.versionName}", color = DataGreen, style = MaterialTheme.typography.bodySmall.ltrNum())
+                            updateUpToDate -> Text("✓", color = DataGreen)
+                        }
+                    },
+                    modifier = Modifier.clickable {
+                        when {
+                            updateFile != null -> onInstallUpdate(updateFile)
+                            updateInfo != null -> onDownloadUpdate(updateInfo)
+                            else -> onCheckUpdate()
+                        }
                     }
                 )
                 ListItem(
@@ -1217,6 +1275,13 @@ private fun DashboardView(
     dailyUsage: List<DailyUsagePoint>,
     peakToday: PeakToday?,
     onRebootRequest: () -> Unit,
+    deviceTags: Map<String, String>,
+    onSetTag: (String, String) -> Unit,
+    updateInfo: UpdateInfo?,
+    updateProgress: Int?,
+    updateFile: java.io.File?,
+    onDownloadUpdate: (UpdateInfo) -> Unit,
+    onInstallUpdate: (java.io.File) -> Unit,
     onBlockDevice: (String, Boolean) -> Unit,
     pingStats: PingStats?,
     pingBusy: Boolean,
@@ -1303,6 +1368,58 @@ private fun DashboardView(
                         Column {
                             TextButton(onClick = onEnableAlerts) { Text(stringResource(R.string.enable_alerts)) }
                             TextButton(onClick = onDismissNew) { Text(stringResource(R.string.dismiss)) }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (tab == 0 && updateInfo != null) {
+            item(key = "update_banner", contentType = "banner") {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = WifiBlue.copy(alpha = 0.14f)),
+                    border = BorderStroke(1.dp, WifiBlue.copy(alpha = 0.35f)),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                stringResource(R.string.update_available, updateInfo.versionName),
+                                color = WifiBlue,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            if (updateProgress != null) {
+                                Text(
+                                    stringResource(R.string.update_downloading, updateProgress),
+                                    style = MaterialTheme.typography.bodySmall.ltrNum(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            } else if (updateFile != null) {
+                                Text(
+                                    stringResource(R.string.update_install_ready),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DataGreen,
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                if (updateFile != null) onInstallUpdate(updateFile)
+                                else onDownloadUpdate(updateInfo)
+                            },
+                            enabled = updateProgress == null,
+                            colors = ButtonDefaults.buttonColors(containerColor = WifiBlue),
+                            shape = RoundedCornerShape(50),
+                        ) {
+                            Text(
+                                if (updateProgress != null) "${updateProgress}%"
+                                else stringResource(R.string.update_download),
+                                fontSize = 12.5.sp,
+                            )
                         }
                     }
                 }
@@ -1686,6 +1803,27 @@ private fun DashboardView(
                         onClick = { renaming = dev; detail = null },
                         colors = ButtonDefaults.buttonColors(containerColor = WifiBlue)
                     ) { Text(stringResource(R.string.rename_device)) }
+                }
+                if (dev.mac.isNotBlank()) {
+                    val currentTag = deviceTags[dev.upperMac].orEmpty()
+                    val tagOptions = listOf(
+                        "family" to R.string.tag_family,
+                        "work" to R.string.tag_work,
+                        "guest" to R.string.tag_guest,
+                        "iot" to R.string.tag_iot,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(stringResource(R.string.device_group), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            tagOptions.forEach { (key, resId) ->
+                                FilterChip(
+                                    selected = currentTag == key,
+                                    onClick = { onSetTag(dev.mac, if (currentTag == key) "" else key) },
+                                    label = { Text(stringResource(resId)) },
+                                )
+                            }
+                        }
+                    }
                 }
                 if (dev.mac.isNotBlank()) {
                     OutlinedButton(
@@ -2150,6 +2288,79 @@ private fun GuestReminderCard(
                         selected = false,
                         onClick = { onSetHours(hrs) },
                         label = { Text(stringResource(R.string.guest_timer_set, hrs)) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpeedTestCard(
+    mbps: Double?,
+    busy: Boolean,
+    failed: Boolean,
+    onRun: () -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(18.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.speed_test_title), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    when {
+                        busy -> stringResource(R.string.speed_test_running)
+                        failed -> stringResource(R.string.speed_test_failed)
+                        mbps != null -> "%.1f Mbps".format(Locale.US, mbps)
+                        else -> "—"
+                    },
+                    color = when {
+                        failed -> DangerRed
+                        mbps != null -> WifiBlue
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontWeight = if (mbps != null) FontWeight.Bold else FontWeight.Normal,
+                    style = MaterialTheme.typography.titleMedium.ltrNum(),
+                )
+            }
+            Button(
+                onClick = onRun,
+                enabled = !busy,
+                colors = ButtonDefaults.buttonColors(containerColor = WifiBlue),
+                shape = RoundedCornerShape(50),
+            ) {
+                Text(stringResource(if (busy) R.string.speed_test_running else R.string.speed_test_run))
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickDnsCard(onPick: (String, String) -> Unit) {
+    val presets = listOf(
+        Triple(stringResource(R.string.dns_auto), "", ""),
+        Triple("1.1.1.1", "1.1.1.1", "1.0.0.1"),
+        Triple("8.8.8.8", "8.8.8.8", "8.8.4.4"),
+        Triple("AdGuard", "94.140.14.14", "94.140.15.15"),
+    )
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(R.string.dns_title), style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                presets.forEach { (label, p1, p2) ->
+                    FilterChip(
+                        selected = false,
+                        onClick = { onPick(p1, p2) },
+                        label = { Text(label) },
                     )
                 }
             }

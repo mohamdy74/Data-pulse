@@ -214,4 +214,26 @@
     <string name="unblock_device">فك الحظر</string>
     <string name="block_ok">تم إرسال أمر الحظر للراوتر</string>
     <string name="block_failed">ما قدرناش نعدل الحظر: %1$s</string>
+    <string name="speed_test_title">اختبار سرعة حقيقي</string>
+    <string name="speed_test_run">ابدأ الاختبار</string>
+    <string name="speed_test_running">جاري القياس…</string>
+    <string name="speed_test_failed">فشل الاختبار — تأكد من الإنترنت</string>
+    <string name="tag_all">الكل</string>
+    <string name="tag_family">العيلة</string>
+    <string name="tag_work">الشغل</string>
+    <string name="tag_guest">ضيوف</string>
+    <string name="tag_iot">سمارت هوم</string>
+    <string name="device_group">المجموعة</string>
+    <string name="dns_title">تغيير DNS سريع</string>
+    <string name="dns_auto">تلقائي من الشركة</string>
+    <string name="dns_ok">تم إرسال إعدادات DNS للراوتر</string>
+    <string name="dns_failed">ما قدرناش نغيّر DNS: %1$s</string>
+    <string name="update_available">تحديث متاح: v%1$s</string>
+    <string name="update_download">تحميل وتثبيت</string>
+    <string name="update_downloading">جاري التحميل… %1$d%%</string>
+    <string name="update_check">فحص التحديثات</string>
+    <string name="update_up_to_date">إنت على آخر إصدار</string>
+    <string name="update_install_ready">دوس عشان تثبّت التحديث</string>
+    <string name="update_permission_hint">اسمح بتثبيت التطبيقات من هذا المصدر وبعدين دوس تثبيت تاني</string>
+    <string name="stale_devices_hint">عرض آخر أجهزة محفوظة</string>
 </resources>

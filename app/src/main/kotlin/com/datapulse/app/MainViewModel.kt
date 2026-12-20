@@ -13,6 +13,11 @@ import com.datapulse.app.router.Dashboard
 import com.datapulse.app.router.Device
 import com.datapulse.app.router.DeviceHistoryStore
 import com.datapulse.app.router.DeviceNames
+import com.datapulse.app.router.DeviceTagsStore
+import com.datapulse.app.router.SpeedTester
+import com.datapulse.app.update.AppUpdater
+import com.datapulse.app.update.UpdateInfo
+import java.io.File
 import com.datapulse.app.router.DisconnectEvent
 import com.datapulse.app.router.PeakToday
 import com.datapulse.app.router.FetchMode
@@ -86,6 +91,16 @@ data class MainUiState(
     val appLockEnabled: Boolean = false,
     val guestTimerEndMs: Long = 0L,
     val blockMsg: String? = null,
+    val deviceTags: Map<String, String> = emptyMap(),
+    val devicesStale: Boolean = false,
+    val speedTestMbps: Double? = null,
+    val speedTestBusy: Boolean = false,
+    val speedTestError: Boolean = false,
+    val dnsMsg: String? = null,
+    val updateInfo: UpdateInfo? = null,
+    val updateProgress: Int? = null,
+    val updateFile: File? = null,
+    val updateUpToDate: Boolean = false,
     val initialized: Boolean = false,
 )
 
@@ -103,6 +118,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val historyStore = DeviceHistoryStore(app)
     private val diagnosticsStore = RouterDiagnosticsStore(app)
     private val profilesStore = RouterProfilesStore(app)
+    private val tagsStore = DeviceTagsStore(app)
+    @Volatile private var lastManualRefreshAt: Long = 0L
     @Volatile private var uiScrolling: Boolean = false
     @Volatile private var activeTab: Int = 0
 
@@ -151,8 +168,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val profs = profilesStore.loadAll()
                 val lockOn = store.appLockEnabled()
                 val guestEnd = GuestReminderStore.deadlineMs(app)
+                val tags = tagsStore.all()
                 val pass = store.password()
-                InitBundle(mode, dyn, lang, ip, user, names, seen, qGb, qDay, bgMon, daily, discs, peak, profs, lockOn, guestEnd, pass)
+                InitBundle(mode, dyn, lang, ip, user, names, seen, qGb, qDay, bgMon, daily, discs, peak, profs, lockOn, guestEnd, tags, pass)
             }
             _uiState.update {
                 it.copy(
@@ -172,6 +190,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     profiles = initData.profiles,
                     appLockEnabled = initData.appLockEnabled,
                     guestTimerEndMs = initData.guestTimerEndMs,
+                    deviceTags = initData.tags,
                     initialized = true,
                 )
             }
@@ -196,6 +215,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val profiles: List<RouterProfile>,
         val appLockEnabled: Boolean,
         val guestTimerEndMs: Long,
+        val tags: Map<String, String>,
         val pass: String?,
     )
 
@@ -229,6 +249,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun connect(ip: String, user: String, pass: String, save: Boolean, userInitiated: Boolean) {
+        val nowReq = System.currentTimeMillis()
+        if (userInitiated && nowReq - lastManualRefreshAt < 1_500L && _uiState.value.dashboard != null) return
+        if (userInitiated) lastManualRefreshAt = nowReq
         if (pollingInFlight) return
         pollingInFlight = true
         if (userInitiated) {
@@ -302,13 +325,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     consecutiveFailures = 0
                     outcome.routerSpeed?.let { (d, u) -> pushSpeed(d, u) }
                     _uiState.update { s ->
-                        val nextDash = if (s.dashboard == null || !outcome.dashboard.sameDisplayData(s.dashboard)) {
-                            outcome.dashboard
+                        val stale = outcome.dashboard.devices.isEmpty() && !s.dashboard?.devices.isNullOrEmpty()
+                        val mergedDash = if (stale) outcome.dashboard.copy(devices = s.dashboard!!.devices) else outcome.dashboard
+                        val nextDash = if (s.dashboard == null || !mergedDash.sameDisplayData(s.dashboard)) {
+                            mergedDash
                         } else s.dashboard
                         s.copy(
                             dashboard = nextDash,
                             manualRefreshing = false,
                             pollFailed = false,
+                            devicesStale = stale,
                             error = null,
                             homeUsage = outcome.home ?: s.homeUsage,
                             phoneUsage = if (outcome.phoneUpdated) outcome.phone else s.phoneUsage,
@@ -581,4 +607,56 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearBlockMsg() { _uiState.update { it.copy(blockMsg = null) } }
+
+    fun setDeviceTag(mac: String, tag: String) {
+        tagsStore.set(mac, tag)
+        _uiState.update { it.copy(deviceTags = tagsStore.all()) }
+    }
+
+    fun runSpeedTest() {
+        if (_uiState.value.speedTestBusy) return
+        _uiState.update { it.copy(speedTestBusy = true, speedTestError = false) }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { SpeedTester.measureDownloadMbps() }
+            _uiState.update { it.copy(speedTestBusy = false, speedTestMbps = res, speedTestError = res == null) }
+        }
+    }
+
+    fun applyDns(primary: String, secondary: String) {
+        viewModelScope.launch {
+            val err = withContext(Dispatchers.IO) {
+                val pass = store.password()
+                val activeClient = client
+                if (pass == null || activeClient == null) "login required"
+                else activeClient.setDns(store.user(), pass, primary, secondary)
+            }
+            _uiState.update { it.copy(dnsMsg = err ?: "OK") }
+        }
+    }
+
+    fun clearDnsMsg() { _uiState.update { it.copy(dnsMsg = null) } }
+
+    fun checkForUpdates(currentVersion: String) {
+        _uiState.update { it.copy(updateUpToDate = false) }
+        viewModelScope.launch {
+            val info = withContext(Dispatchers.IO) { AppUpdater.checkLatest(currentVersion) }
+            _uiState.update { it.copy(updateInfo = info, updateUpToDate = info == null) }
+        }
+    }
+
+    fun downloadAndInstallUpdate(info: UpdateInfo) {
+        if (_uiState.value.updateProgress != null) return
+        _uiState.update { it.copy(updateProgress = 0, updateFile = null) }
+        viewModelScope.launch {
+            val file = withContext(Dispatchers.IO) {
+                AppUpdater.downloadApk(getApplication(), info) { pct ->
+                    _uiState.update { it.copy(updateProgress = pct) }
+                }
+            }
+            _uiState.update { it.copy(updateProgress = null, updateFile = file) }
+            if (file != null) {
+                AppUpdater.installApk(getApplication(), file)
+            }
+        }
+    }
 }
