@@ -21,7 +21,7 @@ android {
         versionName = "0.3." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
     }
     signingConfigs {
-        register("stableDebug") {
+        getByName("debug") {
             if (ksFile.exists()) {
                 storeFile = ksFile
                 storePassword = "android"
@@ -31,9 +31,6 @@ android {
         }
     }
     buildTypes {
-        debug {
-            if (ksFile.exists()) signingConfig = signingConfigs.getByName("stableDebug")
-        }
         release { isMinifyEnabled = false }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
