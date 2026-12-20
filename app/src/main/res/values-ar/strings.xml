@@ -196,4 +196,22 @@
     <string name="collapse">إخفاء</string>
     <string name="network_tools">الفحص والقناة</string>
     <string name="router_info">معلومات الراوتر والتطبيق</string>
+    <string name="dsl_atten">الوهن (Atten) · ↓ %1$s / ↑ %2$s</string>
+    <string name="dsl_errors">أخطاء الخط (CRC/FEC) · %1$s / %2$s</string>
+    <string name="profiles_title">الراوترات المحفوظة</string>
+    <string name="profile_save">حفظ الراوتر الحالي</string>
+    <string name="profile_label_hint">الاسم (مثلاً البيت)</string>
+    <string name="profile_switched">تم التبديل إلى %1$s</string>
+    <string name="app_lock_label">قفل التطبيق (بصمة / PIN)</string>
+    <string name="app_lock_hint">يطلب قفل الموبايل عند فتح التطبيق</string>
+    <string name="guest_timer_title">منبّه شبكة الضيوف</string>
+    <string name="guest_timer_hint">يفكّرك تقفل شبكة الضيوف أو ترجع الإعدادات</string>
+    <string name="guest_timer_notif_body">حان وقت قفل شبكة الضيوف أو إرجاع الإعدادات المؤقتة.</string>
+    <string name="guest_timer_set">بعد %1$d س</string>
+    <string name="guest_timer_active">المنبّه شغال (%1$s)</string>
+    <string name="guest_timer_cancel">إلغاء</string>
+    <string name="block_device">حظر الجهاز</string>
+    <string name="unblock_device">فك الحظر</string>
+    <string name="block_ok">تم إرسال أمر الحظر للراوتر</string>
+    <string name="block_failed">ما قدرناش نعدل الحظر: %1$s</string>
 </resources>

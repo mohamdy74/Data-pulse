@@ -196,4 +196,22 @@
     <string name="collapse">Hide</string>
     <string name="network_tools">Diagnostics &amp; channel</string>
     <string name="router_info">Router &amp; app info</string>
+    <string name="dsl_atten">Attenuation · ↓ %1$s / ↑ %2$s</string>
+    <string name="dsl_errors">Errors (CRC/FEC) · %1$s / %2$s</string>
+    <string name="profiles_title">Saved routers</string>
+    <string name="profile_save">Save current router</string>
+    <string name="profile_label_hint">Name (e.g. Home)</string>
+    <string name="profile_switched">Switched to %1$s</string>
+    <string name="app_lock_label">App lock (PIN / Biometric)</string>
+    <string name="app_lock_hint">Require device lock when opening DataPulse</string>
+    <string name="guest_timer_title">Guest Wi-Fi reminder</string>
+    <string name="guest_timer_hint">Notify me to turn off temporary guest Wi-Fi</string>
+    <string name="guest_timer_notif_body">Time to disable Guest Wi-Fi or revert your temporary changes.</string>
+    <string name="guest_timer_set">Set for %1$dh</string>
+    <string name="guest_timer_active">Reminder set (%1$s)</string>
+    <string name="guest_timer_cancel">Cancel</string>
+    <string name="block_device">Block MAC</string>
+    <string name="unblock_device">Unblock MAC</string>
+    <string name="block_ok">MAC filter rule sent to router</string>
+    <string name="block_failed">Could not update MAC filter: %1$s</string>
 </resources>

@@ -1,6 +1,7 @@
 package com.datapulse.app.router
 
 import android.util.Base64
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -22,6 +23,7 @@ import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
+@Immutable
 data class Device(
     val name: String,
     val ip: String,
@@ -39,12 +41,19 @@ data class Device(
     }
 }
 
+enum class FetchMode { ALL, HOME, DEVICES }
+
+@Immutable
 data class Dashboard(
     val dslStatus: String?, val downMbps: Double?, val upMbps: Double?,
     val downMaxMbps: Double?, val upMaxMbps: Double?, val snrDown: String?, val snrUp: String?,
     val devices: List<Device>, val ssid: String?, val channel: String?, val wifiMode: String?,
     val uptimeSec: Long?, val model: String?, val wifi: WifiSettings? = null,
     val wanCounterBytes: Long? = null, val wanRxBytes: Long? = null, val wanTxBytes: Long? = null,
+    val attenDown: String? = null, val attenUp: String? = null,
+    val crcDown: Long? = null, val crcUp: Long? = null,
+    val fecDown: Long? = null, val fecUp: Long? = null,
+    val lineType: String? = null,
 ) {
     fun sameDisplayData(other: Dashboard?): Boolean {
         if (other == null) return false
@@ -64,11 +73,19 @@ data class Dashboard(
             wanCounterBytes == other.wanCounterBytes &&
             wanRxBytes == other.wanRxBytes &&
             wanTxBytes == other.wanTxBytes &&
+            attenDown == other.attenDown &&
+            attenUp == other.attenUp &&
+            crcDown == other.crcDown &&
+            crcUp == other.crcUp &&
+            fecDown == other.fecDown &&
+            fecUp == other.fecUp &&
+            lineType == other.lineType &&
             ((wifi == null) == (other.wifi == null)) &&
             (wifi == null || other.wifi == null || wifi.sameEditableFields(other.wifi))
     }
 }
 
+@Immutable
 data class WifiSettings(
     val ssid: String = "", val channel: String = "Auto", val mode: String = "802.11b/g/n",
     val power: String = "100%", val hideSsid: Boolean = false, val maxClients: Int = 32, val rate: String = "Auto",
@@ -256,7 +273,7 @@ class RouterClient(
 
     suspend fun fetch(user: String, password: String): RouterResult {
         if (hasCookie()) {
-            val cached = runCatching { fetchData() }.getOrNull()
+            val cached = runCatching { fetchData(mode) }.getOrNull()
             if (cached != null && (cached.dslStatus != null || cached.devices.isNotEmpty())) {
                 return RouterResult.Ok(cached)
             }
@@ -304,7 +321,7 @@ class RouterClient(
                     "login HTTP $lastStatus: $lastSnippet"
                 )
             }
-            RouterResult.Ok(fetchData())
+            RouterResult.Ok(fetchData(mode))
         } catch (e: Exception) {
             RouterResult.Fail(
                 RouterResult.Kind.UNREACHABLE,
@@ -313,9 +330,17 @@ class RouterClient(
         }
     }
 
-    private suspend fun fetchData(): Dashboard = coroutineScope {
+    @Volatile private var lastDsl: JSONObject? = null
+    @Volatile private var lastDevices: List<Device> = emptyList()
+
+    private suspend fun fetchData(mode: FetchMode = FetchMode.ALL): Dashboard = coroutineScope {
+        val wantDsl = mode == FetchMode.ALL || mode == FetchMode.HOME || lastDsl == null
+        val wantDev = mode == FetchMode.ALL || mode == FetchMode.DEVICES || lastDevices.isEmpty()
+        val wantWifi = mode == FetchMode.ALL || wifiCache == null
+
         val fDsl = async(Dispatchers.IO) {
-            runCatching { JSONObject(request("/api/ntwk/dslinfo")) }.getOrNull()
+            if (!wantDsl) lastDsl
+            else runCatching { JSONObject(request("/api/ntwk/dslinfo")) }.getOrNull()?.also { lastDsl = it } ?: lastDsl
         }
         val fInfo = async(Dispatchers.IO) {
             val cached = infoCache
@@ -325,10 +350,17 @@ class RouterClient(
             }
         }
         val fDev = async(Dispatchers.IO) {
-            parseDevices(runCatching { request("/api/system/HostInfo") }.getOrNull())
+            if (!wantDev) lastDevices
+            else parseDevices(runCatching { request("/api/system/HostInfo") }.getOrNull()).also {
+                if (it.isNotEmpty()) lastDevices = it
+            }
         }
-        val fWifi = async(Dispatchers.IO) { fetchWifi() }
-        val fCounter = async(Dispatchers.IO) { fetchCounter() }
+        val fWifi = async(Dispatchers.IO) {
+            if (!wantWifi) wifiCache else fetchWifi()
+        }
+        val fCounter = async(Dispatchers.IO) {
+            if (mode == FetchMode.DEVICES) null else fetchCounter()
+        }
 
         val dsl = fDsl.await()
         val info = fInfo.await()
@@ -339,6 +371,19 @@ class RouterClient(
 
         fun rate(o: JSONObject?, k: String) = o?.optDouble(k, Double.NaN)
             ?.takeIf { !it.isNaN() && it > 0 }?.div(1024.0)
+        fun str(o: JSONObject?, vararg keys: String): String? {
+            if (o == null) return null
+            for (k in keys) o.optString(k).takeIf { it.isNotBlank() && it != "null" }?.let { return it }
+            return null
+        }
+        fun num(o: JSONObject?, vararg keys: String): Long? {
+            if (o == null) return null
+            for (k in keys) {
+                val v = o.optString(k).trim().toLongOrNull()
+                if (v != null && v >= 0L) return v
+            }
+            return null
+        }
 
         Dashboard(
             dslStatus = dsl?.optString("Status")?.ifBlank { null },
@@ -346,10 +391,8 @@ class RouterClient(
             upMbps = rate(dsl, "UpCurrRate"),
             downMaxMbps = rate(dsl, "DownstreamMaxBitRate"),
             upMaxMbps = rate(dsl, "UpstreamMaxBitRate"),
-            snrDown = dsl?.optString("DownstreamNoiseMargin")?.ifBlank { null }
-                ?: dsl?.optString("DownNoiseMargin")?.ifBlank { null },
-            snrUp = dsl?.optString("UpstreamNoiseMargin")?.ifBlank { null }
-                ?: dsl?.optString("UpNoiseMargin")?.ifBlank { null },
+            snrDown = str(dsl, "DownstreamNoiseMargin", "DownNoiseMargin"),
+            snrUp = str(dsl, "UpstreamNoiseMargin", "UpNoiseMargin"),
             devices = devices,
             ssid = wifi?.ssid?.ifBlank { null },
             channel = wifi?.channel,
@@ -360,6 +403,13 @@ class RouterClient(
             wanCounterBytes = counterFallback?.let { it.first + it.second },
             wanRxBytes = counterFallback?.first,
             wanTxBytes = counterFallback?.second,
+            attenDown = str(dsl, "DownstreamAttenuation", "DownAttenuation", "LineAttenDown"),
+            attenUp = str(dsl, "UpstreamAttenuation", "UpAttenuation", "LineAttenUp"),
+            crcDown = num(dsl, "DownCRC", "CRCErrors", "DownstreamCRCErrors", "ATUCCRC"),
+            crcUp = num(dsl, "UpCRC", "UpstreamCRCErrors", "ATURCRC"),
+            fecDown = num(dsl, "DownFEC", "FECErrors", "DownstreamFECErrors"),
+            fecUp = num(dsl, "UpFEC", "UpstreamFECErrors"),
+            lineType = str(dsl, "ModulationType", "LineType", "DSLMode", "StandardUsed"),
         )
     }
 
@@ -600,14 +650,53 @@ class RouterClient(
         if (want.rate != current.rate) setAll(RATE_KEYS, if (want.rate == "Auto") "0" else want.rate, "")
         if (newPassword.isNotBlank()) setAll(WRITE_PSK_KEYS, newPassword, "WpaPreSharedKey")
 
+        // Strip common read-only / masked keys that trigger errcode=9003 on Huawei/WE firmware.
+        val readOnlyKeys = setOf(
+            "status", "bssid", "macaddress", "basicrate", "operationalrate",
+            "totalassociations", "possiblechannels", "regulatorydomain", "uptime",
+            "bytesreceived", "bytessent", "packetsreceived", "packetssent",
+            "errorreceived", "errorsent", "discardreceived", "discardsent"
+        )
+        fun cleanObj(src: JSONObject): JSONObject {
+            val out = JSONObject()
+            val ks = src.keys()
+            while (ks.hasNext()) {
+                val k = ks.next()
+                val lk = k.lowercase()
+                if (lk in readOnlyKeys) continue
+                val v = src.opt(k)
+                if (v is String && newPassword.isBlank() && ("psk" in lk || "passphrase" in lk || "key" in lk) && ("***" in v || v.isBlank())) {
+                    continue
+                }
+                out.put(k, v)
+            }
+            return out
+        }
+
+        val cleanData = cleanObj(data)
         val payloads = mutableListOf<Any>()
         runCatching { JSONArray(current.rawAll) }.getOrNull()?.let { arr ->
             if (current.rawIndex in 0 until arr.length()) {
-                arr.put(current.rawIndex, data)
+                arr.put(current.rawIndex, cleanData)
                 payloads.add(arr)
             }
         }
+        payloads.add(cleanData)
+        // Fallback: send raw edited object if firmware rejects stripped object.
         payloads.add(data)
+
+        // Fallback: if mode changed and firmware rejects '802.11b/g/n', also try short 'b/g/n' and '11bgn'.
+        if (want.mode != current.mode) {
+            val shortMode = want.mode.removePrefix("802.11")
+            val altData = JSONObject(cleanData.toString())
+            MODE_KEYS.forEach { k -> if (altData.has(k)) altData.put(k, shortMode) }
+            payloads.add(altData)
+            val compactMode = "11" + shortMode.replace("/", "")
+            val altData2 = JSONObject(cleanData.toString())
+            MODE_KEYS.forEach { k -> if (altData2.has(k)) altData2.put(k, compactMode) }
+            payloads.add(altData2)
+        }
+
         val targets = listOf(current.endpoint, "/api/ntwk/WlanBasic").filter { it.isNotBlank() }.distinct()
         var detail = "no write reply"
         var chainedCsrf: Pair<String, String>? = null
@@ -623,8 +712,15 @@ class RouterClient(
                 val err = runCatching { JSONObject(reply).optString("errorCategory") }.getOrNull()
                 val errCode = ERRCODE_REGEX.find(reply)?.groupValues?.get(1)
                 csrf(reply, "csrf_param")?.let { p -> csrf(reply, "csrf_token")?.let { t -> chainedCsrf = p to t } }
+                val hasErrorCode = !errCode.isNullOrBlank() && errCode != "0"
+                val hasErrorCat = !err.isNullOrBlank() && err != "ok"
                 detail = "$target ${if (payload is JSONArray) "array" else "object"} HTTP $lastStatus" +
                     (errCode?.let { " errcode=$it" } ?: "") + (err?.takeIf { it.isNotBlank() }?.let { " $it" } ?: "")
+                // Fail fast on HTTP 200 with errcode=9003 (or any non-zero errcode) instead of sleeping 2.5s!
+                if (hasErrorCode || hasErrorCat) {
+                    if (errCode == "9003") detail = "errcode=9003 (parameter rejected by router firmware) via $target"
+                    continue
+                }
                 if (err == "ok" || lastStatus in 200..204) {
                     delay(2500)
                     wifiCache = null
@@ -658,6 +754,33 @@ class RouterClient(
             val err = runCatching { JSONObject(reply).optString("errorCategory") }.getOrNull()
             lastDetail = "$p HTTP $lastStatus" + (err?.takeIf { it.isNotBlank() }?.let { " $it" } ?: "")
             if (err == "ok" || lastStatus in 200..204) return null
+        }
+        return lastDetail
+    }
+
+    suspend fun setDeviceBlocked(user: String, password: String, mac: String, block: Boolean): String? {
+        val cleanMac = mac.trim().uppercase()
+        if (cleanMac.isBlank()) return "invalid MAC"
+        val probe = fetch(user, password, FetchMode.DEVICES)
+        if (probe is RouterResult.Fail) return "login: " + probe.detail
+        val (param, token) = freshCsrf() ?: return "csrf not found"
+        val payload = JSONObject()
+            .put("MACAddress", cleanMac)
+            .put("Enable", if (block) 1 else 0)
+            .put("Mode", if (block) 1 else 0)
+        val body = JSONObject().apply {
+            put("csrf", JSONObject().put("csrf_param", param).put("csrf_token", token))
+            put("data", payload)
+        }.toString()
+        val paths = listOf("/api/ntwk/WlanMacFilter", "/api/ntwk/macfilter", "/api/security/macfilter")
+        var lastDetail = "not supported by firmware"
+        for (p in paths) {
+            val reply = runCatching { request(p, body) }.getOrNull() ?: continue
+            val err = runCatching { JSONObject(reply).optString("errorCategory") }.getOrNull()
+            val errCode = ERRCODE_REGEX.find(reply)?.groupValues?.get(1)
+            val failed = (!errCode.isNullOrBlank() && errCode != "0") || (!err.isNullOrBlank() && err != "ok")
+            if (!failed && (err == "ok" || lastStatus in 200..204)) return null
+            lastDetail = "$p HTTP $lastStatus" + (errCode?.let { " errcode=$it" } ?: "")
         }
         return lastDetail
     }

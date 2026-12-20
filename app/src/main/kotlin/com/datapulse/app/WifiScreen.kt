@@ -7,11 +7,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
+
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -273,12 +273,13 @@ fun WifiSettingsScreen(
         rate = initial.rate
     }
 
-    Column(
-        Modifier.fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(top = 4.dp, bottom = 24.dp),
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(15.dp)
     ) {
+        item(key = "wifi_body") {
+            Column(verticalArrangement = Arrangement.spacedBy(15.dp)) {
         topContent()
         Text(
             stringResource(R.string.wifi_subtitle),
@@ -519,6 +520,8 @@ fun WifiSettingsScreen(
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold
                 )
+            }
+        }
             }
         }
     }

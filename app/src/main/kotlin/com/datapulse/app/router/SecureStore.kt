@@ -25,6 +25,7 @@ class SecureStore(context: Context) {
     @Volatile private var cachedDynamicColor: Boolean? = null
     @Volatile private var cachedLanguage: String? = null
     @Volatile private var cachedBgMonitor: Boolean? = null
+    @Volatile private var cachedAppLock: Boolean? = null
 
     private fun key(): SecretKey {
         cachedKey?.let { return it }
@@ -122,6 +123,21 @@ class SecureStore(context: Context) {
         cachedBgMonitor = enabled
         appPrefs.edit().putBoolean("bg_monitor", enabled).apply()
     }
+
+
+    fun appLockEnabled(): Boolean = cachedAppLock ?: appPrefs.getBoolean("app_lock", false).also { cachedAppLock = it }
+    fun saveAppLockEnabled(enabled: Boolean) {
+        if (cachedAppLock == enabled) return
+        cachedAppLock = enabled
+        appPrefs.edit().putBoolean("app_lock", enabled).apply()
+    }
+
+    fun saveProfilePassword(profileId: String, password: String) {
+        prefs.edit().putString("pass_$profileId", encrypt(password)).apply()
+    }
+
+    fun profilePassword(profileId: String): String? =
+        decrypt(prefs.getString("pass_$profileId", null))
 
     fun clear() {
         synchronized(this) {

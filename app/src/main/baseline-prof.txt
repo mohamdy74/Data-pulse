@@ -1,0 +1,25 @@
+# DataPulse Baseline Profile for AOT startup & 120Hz LazyColumn scroll performance
+Lcom/datapulse/app/MainActivity;
+Lcom/datapulse/app/MainActivity;->onCreate(Landroid/os/Bundle;)V
+Lcom/datapulse/app/MainActivityKt;
+HSPLcom/datapulse/app/MainActivityKt;->DataPulseApp(Lcom/datapulse/app/MainViewModel;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;I)V
+HSPLcom/datapulse/app/MainActivityKt;->DashboardView**
+HSPLcom/datapulse/app/MainActivityKt;->DeviceCard**
+HSPLcom/datapulse/app/MainActivityKt;->LiveSparkline**
+HSPLcom/datapulse/app/MainActivityKt;->BottomBar**
+Lcom/datapulse/app/MainViewModel;
+Lcom/datapulse/app/WifiScreenKt;
+Lcom/datapulse/app/router/RouterClient;
+Lcom/datapulse/app/router/Dashboard;
+Lcom/datapulse/app/router/Device;
+Lcom/datapulse/app/router/SecureStore;
+Lcom/datapulse/app/router/RouterDiagnosticsStore;
+Lcom/datapulse/app/router/MacVendorLookup;
+Landroidx/compose/foundation/lazy/LazyColumnKt;
+Landroidx/compose/foundation/lazy/LazyListKt;
+Landroidx/compose/foundation/lazy/LazyListState;
+Landroidx/compose/foundation/lazy/layout/LazyLayoutKt;
+Landroidx/compose/foundation/lazy/layout/LazyLayoutItemContentFactory;
+Landroidx/compose/runtime/ComposerImpl;
+Landroidx/compose/runtime/Recomposer;
+Landroidx/compose/ui/platform/AndroidComposeView;

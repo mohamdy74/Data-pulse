@@ -2,6 +2,7 @@ package com.datapulse.app
 
 import android.app.Application
 import android.net.TrafficStats
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.datapulse.app.router.BackgroundMonitorWorker
@@ -14,7 +15,12 @@ import com.datapulse.app.router.DeviceHistoryStore
 import com.datapulse.app.router.DeviceNames
 import com.datapulse.app.router.DisconnectEvent
 import com.datapulse.app.router.PeakToday
+import com.datapulse.app.router.FetchMode
+import com.datapulse.app.router.GuestReminderStore
+import com.datapulse.app.router.GuestReminderWorker
 import com.datapulse.app.router.RouterDiagnosticsStore
+import com.datapulse.app.router.RouterProfile
+import com.datapulse.app.router.RouterProfilesStore
 import com.datapulse.app.router.GatewayDetector
 import com.datapulse.app.router.HomeUsageStore
 import com.datapulse.app.router.NewDeviceAlert
@@ -40,6 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
+@Immutable
 data class SpeedSample(
     val downMbps: Double? = null,
     val upMbps: Double? = null,
@@ -75,6 +82,10 @@ data class MainUiState(
     val rebootMsg: String? = null,
     val disconnects: List<DisconnectEvent> = emptyList(),
     val peakToday: PeakToday? = null,
+    val profiles: List<RouterProfile> = emptyList(),
+    val appLockEnabled: Boolean = false,
+    val guestTimerEndMs: Long = 0L,
+    val blockMsg: String? = null,
     val initialized: Boolean = false,
 )
 
@@ -91,6 +102,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val quotaAlert = QuotaAlert(app)
     val historyStore = DeviceHistoryStore(app)
     private val diagnosticsStore = RouterDiagnosticsStore(app)
+    private val profilesStore = RouterProfilesStore(app)
+    @Volatile private var uiScrolling: Boolean = false
+    @Volatile private var activeTab: Int = 0
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -134,8 +148,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val daily = homeUsageStore.last7Days()
                 val discs = diagnosticsStore.disconnects()
                 val peak = diagnosticsStore.peakToday()
+                val profs = profilesStore.loadAll()
+                val lockOn = store.appLockEnabled()
+                val guestEnd = GuestReminderStore.deadlineMs(app)
                 val pass = store.password()
-                InitBundle(mode, dyn, lang, ip, user, names, seen, qGb, qDay, bgMon, daily, discs, peak, pass)
+                InitBundle(mode, dyn, lang, ip, user, names, seen, qGb, qDay, bgMon, daily, discs, peak, profs, lockOn, guestEnd, pass)
             }
             _uiState.update {
                 it.copy(
@@ -152,6 +169,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     dailyUsage = initData.daily,
                     disconnects = initData.disconnects,
                     peakToday = initData.peakToday,
+                    profiles = initData.profiles,
+                    appLockEnabled = initData.appLockEnabled,
+                    guestTimerEndMs = initData.guestTimerEndMs,
                     initialized = true,
                 )
             }
@@ -173,8 +193,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val daily: List<DailyUsagePoint>,
         val disconnects: List<DisconnectEvent>,
         val peakToday: PeakToday?,
+        val profiles: List<RouterProfile>,
+        val appLockEnabled: Boolean,
+        val guestTimerEndMs: Long,
         val pass: String?,
     )
+
+    fun setScrolling(scrolling: Boolean) { uiScrolling = scrolling }
+    fun setActiveTab(tab: Int) { activeTab = tab }
 
     private fun pushSpeed(down: Double, up: Double) {
         val idx = historyCursor
@@ -183,7 +209,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         historyCursor = (idx + 1) % downHistory.size
         if (historyCount < downHistory.size) historyCount++
         speedVersion++
-        _speedFlow.value = SpeedSample(down, up, speedVersion)
+        if (!uiScrolling) _speedFlow.value = SpeedSample(down, up, speedVersion)
     }
 
     fun nextPollDelayMs(tab: Int): Long {
@@ -217,7 +243,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 } else client!!
 
-                val r = activeClient.fetch(user, pass)
+                val mode = when {
+                    userInitiated -> FetchMode.ALL
+                    activeTab == 1 -> FetchMode.DEVICES
+                    activeTab == 0 -> FetchMode.HOME
+                    else -> FetchMode.ALL
+                }
+                val r = activeClient.fetch(user, pass, mode)
                 if (r is RouterResult.Ok) {
                     if (save) store.save(ip, user, pass)
                     val now = System.currentTimeMillis()
@@ -490,4 +522,63 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _uiState.update { it.copy(disconnects = emptyList(), peakToday = null) }
         connectSaved(userInitiated = true)
     }
+
+    fun saveCurrentProfile(label: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ip = store.ip()
+            val user = store.user()
+            val pass = store.password()
+            val prof = profilesStore.upsert(label, ip, user)
+            if (!pass.isNullOrEmpty()) store.saveProfilePassword(prof.id, pass)
+            _uiState.update { it.copy(profiles = profilesStore.loadAll()) }
+        }
+    }
+
+    fun switchProfile(profile: RouterProfile) {
+        viewModelScope.launch {
+            val pass = withContext(Dispatchers.IO) { store.profilePassword(profile.id) }
+            client = null
+            clientIp = ""
+            lastCounter = null
+            _uiState.update { it.copy(savedIp = profile.ip, savedUser = profile.user, dashboard = null, error = null) }
+            if (!pass.isNullOrEmpty()) {
+                connect(profile.ip, profile.user, pass, save = true, userInitiated = true)
+            }
+        }
+    }
+
+    fun deleteProfile(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(profiles = profilesStore.remove(id)) }
+        }
+    }
+
+    fun setAppLock(enabled: Boolean) {
+        _uiState.update { it.copy(appLockEnabled = enabled) }
+        viewModelScope.launch(Dispatchers.IO) { store.saveAppLockEnabled(enabled) }
+    }
+
+    fun setGuestReminder(hours: Int) {
+        GuestReminderWorker.schedule(getApplication(), hours)
+        _uiState.update { it.copy(guestTimerEndMs = GuestReminderStore.deadlineMs(getApplication())) }
+    }
+
+    fun cancelGuestReminder() {
+        GuestReminderWorker.cancel(getApplication())
+        _uiState.update { it.copy(guestTimerEndMs = 0L) }
+    }
+
+    fun setDeviceBlocked(mac: String, block: Boolean) {
+        viewModelScope.launch {
+            val err = withContext(Dispatchers.IO) {
+                val pass = store.password()
+                val activeClient = client
+                if (pass == null || activeClient == null) "login required"
+                else activeClient.setDeviceBlocked(store.user(), pass, mac, block)
+            }
+            _uiState.update { it.copy(blockMsg = err ?: "OK") }
+        }
+    }
+
+    fun clearBlockMsg() { _uiState.update { it.copy(blockMsg = null) } }
 }
