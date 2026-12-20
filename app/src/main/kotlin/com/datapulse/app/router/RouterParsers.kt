@@ -79,11 +79,11 @@ object RouterParsers {
             val o = arr.optJSONObject(i) ?: continue
             list.add(
                 Device(
-                    name = o.optString("ActualName").ifBlank { o.optString("HostName") }.ifBlank { "—" },
-                    ip = o.optString("IPAddress"),
-                    mac = o.optString("MACAddress"),
+                    name = cleanOpt(o, "ActualName") ?: cleanOpt(o, "HostName") ?: "—",
+                    ip = cleanOpt(o, "IPAddress").orEmpty(),
+                    mac = cleanOpt(o, "MACAddress").orEmpty(),
                     active = o.optBoolean("Active"),
-                    iface = o.optString("Layer2Interface"),
+                    iface = cleanOpt(o, "Layer2Interface").orEmpty(),
                     rssiDbm = if (o.optBoolean("Active")) cleanOpt(o, "Rssi") ?: "" else "",
                     linkRate = if (o.optBoolean("Active")) cleanOpt(o, "AssociatedDeviceRate") ?: "" else "",
                     phyType = if (o.optBoolean("Active")) cleanOpt(o, "X_PhyType") ?: "" else "",

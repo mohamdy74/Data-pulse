@@ -47,15 +47,15 @@ class HomeUsageStore(context: Context) {
             if (loaded) return
             // Old builds stored a single "lastCounter" (receive only, send was missed);
             // it cannot seed rx/tx deltas, so first new reading is baseline only.
-            if (prefs.contains("lastRx")) {
-                lastRxCache = prefs.getLong("lastRx", -1L)
-                lastTxCache = prefs.getLong("lastTx", -1L)
+            if (prefs.contains("lastRx") && prefs.contains("lastTx")) {
+                lastRxCache = prefs.getLong("lastRx", -1L).takeIf { it >= 0L }
+                lastTxCache = prefs.getLong("lastTx", -1L).takeIf { it >= 0L }
                 lastUptimeCache = prefs.getLong("lastUptime", -1L).takeIf { it >= 0L }
-                lastDayCache = prefs.getString("day", "")
-                lastMonthCache = prefs.getString("month", "")
-                todayBytesCache = prefs.getLong("today", 0L)
-                monthBytesCache = prefs.getLong("monthBytes", 0L)
             }
+            lastDayCache = prefs.getString("day", "")
+            lastMonthCache = prefs.getString("month", "")
+            todayBytesCache = prefs.getLong("today", 0L)
+            monthBytesCache = prefs.getLong("monthBytes", 0L)
             loaded = true
         }
     }
