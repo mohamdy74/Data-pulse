@@ -27,6 +27,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.AnnotatedString
+import kotlinx.coroutines.delay
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.datapulse.app.router.WifiSettings
@@ -84,11 +88,26 @@ fun PrettyDropdown(label: String, sub: String, hintInside: String, value: String
     }
 }
 
+
+/** Dots everywhere except the last typed char, shown briefly while typing. */
+private class LastCharVisibleTransformation(private val showLast: Boolean) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val masked = text.text.mapIndexed { i, c ->
+            if (showLast && i == text.text.lastIndex) c else '•'
+        }.joinToString("")
+        return TransformedText(AnnotatedString(masked), OffsetMapping.Identity)
+    }
+}
+
 @Composable
 fun PrettyField(label: String, value: String, onChange: (String) -> Unit,
                 password: Boolean = false, placeholder: String = "",
                 trailingLabel: String = "") {
     var show by remember { mutableStateOf(false) }
+    var lastVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(value) {
+        if (password && value.isNotEmpty()) { lastVisible = true; delay(800); lastVisible = false }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         FieldLabel(label)
         Row(Modifier.fillMaxWidth().height(42.dp)
@@ -102,8 +121,10 @@ fun PrettyField(label: String, value: String, onChange: (String) -> Unit,
                     Text(placeholder, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 15.sp, maxLines = 1)
                 BasicTextField(value, onChange, singleLine = true,
-                    visualTransformation = if (password && !show)
-                        PasswordVisualTransformation() else VisualTransformation.None,
+                    visualTransformation = when {
+                        !password || show -> VisualTransformation.None
+                        else -> LastCharVisibleTransformation(lastVisible)
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType =
                         if (password) KeyboardType.Password else KeyboardType.Text),
                     textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface,
