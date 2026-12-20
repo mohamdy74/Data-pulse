@@ -114,7 +114,7 @@
     <string name="usage_empty_hint">الراوتر لسه ما بعتش عداد بيانات. بعض الفيرموير ما بيبلغش عنه؛ استهلاك موبايلك تحت شغال.</string>
     <string name="section_network">الشبكة والدخول</string>
     <string name="section_visibility">الظهور والسعة</string>
-    <string name="section_radio">الراديو المتقدم</string>
+    <string name="section_radio">القناة والراديو</string>
     <string name="rate_label">المعدل Rate</string>
     <string name="rate_hint">Auto لحد 54 Mbps · الحالي %1$s</string>
     <string name="no_changes">مفيش تغييرات معلقة</string>

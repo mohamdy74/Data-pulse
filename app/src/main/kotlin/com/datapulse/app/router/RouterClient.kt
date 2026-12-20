@@ -177,7 +177,7 @@ class RouterClient(
         val WS = Regex("\\s+")
         val REDACT_REGEX = Regex(""""(csrf_param|csrf_token|Password|WpaPreSharedKey)"\s*:\s*"[^"]*"""")
         val ERRCODE_REGEX = Regex(""""errcode"\s*:\s*(\d+)""")
-        val TRUST_ALL_HOST = HostnameVerifier { _, _ -> true }
+        val TRUST_ALL_HOST = HostnameVerifier { host, _ -> RouterParsers.isPrivateIpv4(host) }
         val HEX_CHARS = "0123456789abcdef".toCharArray()
 
         val CSRF_PARAM = listOf(
@@ -413,25 +413,7 @@ class RouterClient(
         )
     }
 
-    private fun parseDevices(raw: String?): List<Device> {
-        if (raw.isNullOrBlank()) return emptyList()
-        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
-        val list = ArrayList<Device>(arr.length())
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            list.add(
-                Device(
-                    name = o.optString("ActualName").ifBlank { o.optString("HostName") }.ifBlank { "—" },
-                    ip = o.optString("IPAddress"),
-                    mac = o.optString("MACAddress"),
-                    active = o.optBoolean("Active"),
-                    iface = o.optString("Layer2Interface"),
-                )
-            )
-        }
-        list.sortByDescending { it.active }
-        return list
-    }
+    private fun parseDevices(raw: String?): List<Device> = RouterParsers.parseDevices(raw)
 
     /** WAN byte counter; winner cached so 3s refresh hits one path instead of probing 14. */
     private fun fetchCounter(): Pair<Long, Long>? {
@@ -618,18 +600,18 @@ class RouterClient(
             ?: return "wifi settings not reported by firmware"
         val data = runCatching { JSONObject(current.raw) }.getOrNull() ?: JSONObject()
         val dataLower = lowerMap(data)
+        val touchedKeys = linkedSetOf<String>()
         fun setAll(keys: List<String>, value: Any, fallback: String) {
             val present = keys.mapNotNull { dataLower[it.lowercase()] }
             (present.ifEmpty { if (fallback.isBlank()) emptyList() else listOf(fallback) }).forEach { k ->
                 val orig = data.opt(k)
-                data.put(
-                    k,
-                    when {
-                        orig is Boolean && value is String -> value in TRUTHY
-                        orig is Number && value is String -> value.filter { it.isDigit() }.toLongOrNull() ?: value
-                        else -> value
-                    }
-                )
+                val typedValue: Any = when {
+                    orig is Boolean && value is String -> value in TRUTHY
+                    orig is Number && value is String -> value.filter { it.isDigit() }.toLongOrNull() ?: value
+                    else -> value
+                }
+                data.put(k, typedValue)
+                touchedKeys.add(k)
             }
         }
         if (want.ssid != current.ssid) setAll(SSID_KEYS, want.ssid, "WifiSsid")
@@ -675,6 +657,22 @@ class RouterClient(
 
         val cleanData = cleanObj(data)
         val payloads = mutableListOf<Any>()
+
+        // 1. Minimal delta payload (ID + only changed keys) — avoids errcode=9003 on strict Huawei/WE firmware.
+        if (touchedKeys.isNotEmpty()) {
+            val delta = JSONObject()
+            val idKey = dataLower["id"] ?: dataLower["domain"]
+            if (idKey != null && data.has(idKey)) {
+                delta.put(idKey, data.opt(idKey))
+            }
+            touchedKeys.forEach { k ->
+                if (data.has(k)) delta.put(k, data.opt(k))
+            }
+            payloads.add(delta)
+            payloads.add(JSONArray().put(delta))
+        }
+
+        // 2. Cleaned full object (array then object)
         runCatching { JSONArray(current.rawAll) }.getOrNull()?.let { arr ->
             if (current.rawIndex in 0 until arr.length()) {
                 arr.put(current.rawIndex, cleanData)
@@ -682,7 +680,8 @@ class RouterClient(
             }
         }
         payloads.add(cleanData)
-        // Fallback: send raw edited object if firmware rejects stripped object.
+
+        // 3. Fallback: raw edited object
         payloads.add(data)
 
         // Fallback: if mode changed and firmware rejects '802.11b/g/n', also try short 'b/g/n' and '11bgn'.
@@ -710,15 +709,13 @@ class RouterClient(
                 }.toString()
                 val reply = runCatching { request(target, body) }.getOrNull() ?: continue
                 val err = runCatching { JSONObject(reply).optString("errorCategory") }.getOrNull()
-                val errCode = ERRCODE_REGEX.find(reply)?.groupValues?.get(1)
+                val errCode = RouterParsers.extractErrCode(reply)
                 csrf(reply, "csrf_param")?.let { p -> csrf(reply, "csrf_token")?.let { t -> chainedCsrf = p to t } }
-                val hasErrorCode = !errCode.isNullOrBlank() && errCode != "0"
-                val hasErrorCat = !err.isNullOrBlank() && err != "ok"
                 detail = "$target ${if (payload is JSONArray) "array" else "object"} HTTP $lastStatus" +
                     (errCode?.let { " errcode=$it" } ?: "") + (err?.takeIf { it.isNotBlank() }?.let { " $it" } ?: "")
                 // Fail fast on HTTP 200 with errcode=9003 (or any non-zero errcode) instead of sleeping 2.5s!
-                if (hasErrorCode || hasErrorCat) {
-                    if (errCode == "9003") detail = "errcode=9003 (parameter rejected by router firmware) via $target"
+                if (RouterParsers.isRouterError(err, errCode)) {
+                    if (errCode == "9003") detail = "errcode=9003 via $target (${reply.replace("\n", " ").take(100)})"
                     continue
                 }
                 if (err == "ok" || lastStatus in 200..204) {
@@ -777,8 +774,8 @@ class RouterClient(
         for (p in paths) {
             val reply = runCatching { request(p, body) }.getOrNull() ?: continue
             val err = runCatching { JSONObject(reply).optString("errorCategory") }.getOrNull()
-            val errCode = ERRCODE_REGEX.find(reply)?.groupValues?.get(1)
-            val failed = (!errCode.isNullOrBlank() && errCode != "0") || (!err.isNullOrBlank() && err != "ok")
+            val errCode = RouterParsers.extractErrCode(reply)
+            val failed = RouterParsers.isRouterError(err, errCode)
             if (!failed && (err == "ok" || lastStatus in 200..204)) return null
             lastDetail = "$p HTTP $lastStatus" + (errCode?.let { " errcode=$it" } ?: "")
         }

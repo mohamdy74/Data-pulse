@@ -3,7 +3,6 @@ package com.datapulse.app
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.app.KeyguardManager
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
@@ -12,7 +11,10 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.ComponentActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -84,6 +86,10 @@ import com.datapulse.app.router.RouterProfile
 import com.datapulse.app.router.RouterResult
 import com.datapulse.app.router.UsagePair
 import com.datapulse.app.router.classifyDevice
+import com.datapulse.app.ui.copyText
+import com.datapulse.app.ui.formatBytes
+import com.datapulse.app.ui.formatUptime
+import com.datapulse.app.ui.parseSnrDb
 import com.datapulse.app.ui.theme.DangerRed
 import com.datapulse.app.ui.theme.DataGreen
 import com.datapulse.app.ui.theme.DataPulseTheme
@@ -99,7 +105,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun attachBaseContext(newBase: Context) {
         val lang = newBase.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
             .getString("app_lang", "system") ?: "system"
@@ -192,19 +198,28 @@ fun DataPulseApp(
     ) { }
 
     var unlocked by remember { mutableStateOf(false) }
-    val lockLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { res ->
-        if (res.resultCode == android.app.Activity.RESULT_OK) unlocked = true
-    }
-
+    val lockTitle = stringResource(R.string.app_lock_label)
     LaunchedEffect(state.initialized, state.appLockEnabled) {
         if (state.initialized && state.appLockEnabled && !unlocked) {
-            val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-            @Suppress("DEPRECATION")
-            val intent = km?.createConfirmDeviceCredentialIntent("DataPulse", null)
-            if (intent != null) {
-                runCatching { lockLauncher.launch(intent) }.onFailure { unlocked = true }
+            val activity = context as? FragmentActivity
+            val bm = BiometricManager.from(context)
+            val authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            if (activity != null && bm.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS) {
+                val prompt = BiometricPrompt(
+                    activity,
+                    ContextCompat.getMainExecutor(context),
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                            unlocked = true
+                        }
+                    }
+                )
+                val info = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(lockTitle)
+                    .setAllowedAuthenticators(authenticators)
+                    .build()
+                runCatching { prompt.authenticate(info) }.onFailure { unlocked = true }
             } else {
                 unlocked = true
             }
@@ -1037,12 +1052,6 @@ private fun LoginCard(
     }
 }
 
-private fun parseSnrDb(raw: String?): Double? {
-    if (raw.isNullOrBlank()) return null
-    val num = Regex("""\d+(\.\d+)?""").find(raw)?.value?.toDoubleOrNull() ?: return null
-    return if (num > 50.0) num / 10.0 else num
-}
-
 @Composable
 private fun LiveSparkline(
     downHistory: FloatArray,
@@ -1728,12 +1737,6 @@ private fun KpiTile(modifier: Modifier, label: String, value: String, accent: Co
     }
 }
 
-private fun copyText(ctx: Context, label: String, value: String, toastText: String) {
-    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    cm.setPrimaryClip(ClipData.newPlainText(label, value))
-    Toast.makeText(ctx, toastText, Toast.LENGTH_SHORT).show()
-}
-
 @Composable
 private fun SpeedBox(modifier: Modifier, label: String, mbps: Double?, accent: Color) {
     Column(modifier) {
@@ -1744,17 +1747,6 @@ private fun SpeedBox(modifier: Modifier, label: String, mbps: Double?, accent: C
             color = accent,
         )
         Text("Mbps", color = accent, style = MaterialTheme.typography.labelMedium)
-    }
-}
-
-private fun formatUptime(sec: Long): String {
-    val d = sec / 86400
-    val h = (sec % 86400) / 3600
-    val m = (sec % 3600) / 60
-    return when {
-        d > 0 -> "${d}d ${h}h"
-        h > 0 -> "${h}h ${m}m"
-        else -> "${m}m"
     }
 }
 
@@ -1933,13 +1925,6 @@ private fun UsageRows(u: UsagePair, accent: Color) {
             )
         }
     }
-}
-
-private fun formatBytes(bytes: Long): String = when {
-    bytes >= 1_000_000_000L -> "%.2f GB".format(Locale.US, bytes / 1e9)
-    bytes >= 1_000_000L -> "%.1f MB".format(Locale.US, bytes / 1e6)
-    bytes >= 1_000L -> "%.0f KB".format(Locale.US, bytes / 1e3)
-    else -> "$bytes B"
 }
 
 private val NAV_ITEMS = listOf(

@@ -114,7 +114,7 @@
     <string name="usage_empty_hint">The router has not sent a data counter yet. Some firmware does not report it; phone usage below still works.</string>
     <string name="section_network">Network &amp; access</string>
     <string name="section_visibility">Visibility &amp; capacity</string>
-    <string name="section_radio">Advanced radio</string>
+    <string name="section_radio">Radio &amp; channel</string>
     <string name="rate_label">Rate</string>
     <string name="rate_hint">Auto to 54 Mbps · current %1$s</string>
     <string name="no_changes">No pending changes</string>
