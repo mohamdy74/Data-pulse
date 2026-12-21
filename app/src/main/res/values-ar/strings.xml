@@ -413,4 +413,18 @@
     <string name="help_router_info">إصدار التطبيق، فحص التحديثات، مسح الكاش، وتنزيل نسخة احتياطية كاملة من إعدادات الراوتر في المكان اللي تختاره.</string>
     <string name="help_admin_pwd">بيغيّر باسورد الأدمن الحقيقي على الراوتر. التطبيق مش بيحدّث الباسورد المحفوظ غير بعد ما يتأكد إن الدخول الجديد شغال.</string>
     <string name="help_danger">إعادة التشغيل بتفصل النت دقيقة لدقيقتين. نسيان الدخول بيمسح البيانات المحفوظة من الموبايل وبيقفل الجلسة بأمان على الراوتر.</string>
+    <string name="quota_offset_label">المستهلك فعلياً في الباقة الحالية (GB من MyWE)</string>
+    <string name="quota_offset_hint">اختياري: اكتب الاستهلاك الحالي من تطبيق MyWE عشان الحساب اللحظي يطابق باقتك الحقيقية.</string>
+    <string name="usage_router_note">بيحسب استهلاك الراوتر منذ بدء المراقبة. اضغط تعديل الباقة لمزامنته مع MyWE.</string>
+    <string name="logs_digest_title">ملخص اليوم</string>
+    <string name="logs_digest_line">الأجهزة +%1$d/-%2$d · الأمان %3$d · تعديلات %4$d · أدمن %5$d · CWMP %6$d</string>
+    <string name="logs_peak_hour">ساعة الذروة على الواي فاي: %1$s</string>
+    <string name="logs_stored_total">السجل المحفوظ محلياً: %1$d حدث (منقّح)</string>
+    <string name="logs_alert_changes">تم رصد تعديلات إعدادات (%1$d)</string>
+    <string name="logs_cat_all">الكل</string>
+    <string name="logs_cat_devices">الأجهزة</string>
+    <string name="logs_cat_security">الأمان</string>
+    <string name="logs_cat_changes">التعديلات</string>
+    <string name="logs_cat_admin">الأدمن</string>
+    <string name="logs_cat_cwmp">CWMP</string>
 </resources>

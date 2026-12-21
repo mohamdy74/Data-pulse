@@ -15,27 +15,37 @@ data class QuotaStats(
     val dailyAvgGb: Double,
     val daysLeft: Int?,
     val daysInCycleLeft: Int,
+    val offsetGb: Double = 0.0,
 )
 
 class QuotaStore(context: Context) {
     private val prefs = context.getSharedPreferences("quota_prefs", Context.MODE_PRIVATE)
     @Volatile private var cachedQuotaGb: Int? = null
     @Volatile private var cachedResetDay: Int? = null
+    @Volatile private var cachedOffsetGb: Double? = null
 
-    fun quotaGb(): Int = cachedQuotaGb ?: prefs.getInt("quota_gb", 250).also { cachedQuotaGb = it }
-    fun resetDay(): Int = cachedResetDay ?: prefs.getInt("reset_day", 1).coerceIn(1, 28).also { cachedResetDay = it }
+    fun quotaGb(): Int = cachedQuotaGb ?: prefs.getInt("quota_gb", 150).also { cachedQuotaGb = it }
+    fun resetDay(): Int = cachedResetDay ?: prefs.getInt("reset_day", 17).coerceIn(1, 28).also { cachedResetDay = it }
+    fun offsetGb(): Double = cachedOffsetGb ?: prefs.getFloat("offset_gb", 0f).toDouble().coerceAtLeast(0.0).also { cachedOffsetGb = it }
 
-    fun save(quotaGb: Int, resetDay: Int) {
+    fun save(quotaGb: Int, resetDay: Int, offsetGb: Double = offsetGb()) {
         val safeQuota = quotaGb.coerceIn(10, 5000)
         val safeDay = resetDay.coerceIn(1, 28)
+        val safeOffset = offsetGb.coerceIn(0.0, safeQuota.toDouble())
         cachedQuotaGb = safeQuota
         cachedResetDay = safeDay
-        prefs.edit().putInt("quota_gb", safeQuota).putInt("reset_day", safeDay).apply()
+        cachedOffsetGb = safeOffset
+        prefs.edit()
+            .putInt("quota_gb", safeQuota)
+            .putInt("reset_day", safeDay)
+            .putFloat("offset_gb", safeOffset.toFloat())
+            .apply()
     }
 
     fun compute(usedBytes: Long): QuotaStats {
         val qGb = quotaGb()
-        val usedGb = (usedBytes / 1e9).coerceAtLeast(0.0)
+        val off = offsetGb()
+        val usedGb = (off + (usedBytes / 1e9)).coerceAtLeast(0.0)
         val remainingGb = (qGb - usedGb).coerceAtLeast(0.0)
         val fraction = (usedGb / qGb.toDouble()).toFloat().coerceIn(0f, 1f)
 
@@ -59,6 +69,7 @@ class QuotaStore(context: Context) {
             dailyAvgGb = dailyAvgGb,
             daysLeft = daysLeft,
             daysInCycleLeft = daysInCycleLeft,
+            offsetGb = off,
         )
     }
 }
@@ -69,7 +80,6 @@ object GatewayDetector {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return null
         val net = cm.activeNetwork ?: return null
         val lp = cm.getLinkProperties(net) ?: return null
-        // Prefer IPv4 default route gateway, then DHCP server address.
         val routeGw = lp.routes.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }?.gateway?.hostAddress
         if (!routeGw.isNullOrBlank() && routeGw != "0.0.0.0") return routeGw
         if (android.os.Build.VERSION.SDK_INT >= 30) {

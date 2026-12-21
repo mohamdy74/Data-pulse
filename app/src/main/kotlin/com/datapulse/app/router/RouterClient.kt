@@ -466,6 +466,8 @@ class RouterClient(
 
     suspend fun fetch(user: String, password: String, mode: FetchMode = FetchMode.ALL, forceWifi: Boolean = false): RouterResult {
         if (hasCookie()) {
+            // Keep session alive cleanly without creating a new admin login log entry.
+            runCatching { request("/api/system/heartbeat") }
             val cached = runCatching { fetchData(mode, forceWifi) }.getOrNull()
             // Stale fallbacks (lastDsl/lastDevices/wifiCache) must not mask an expired
             // session: accept the cached session only if something was freshly read,

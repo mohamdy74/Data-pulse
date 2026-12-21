@@ -413,4 +413,18 @@
     <string name="help_router_info">App version, in-app update check, local cache reset, and full encrypted backup file download of your router settings.</string>
     <string name="help_admin_pwd">Changes the real admin login password on the router. The app updates its saved password only after verifying the new login works.</string>
     <string name="help_danger">Reboot restarts the router (internet drops for 1–2 minutes). Forget login removes saved credentials from this phone and logs out cleanly.</string>
+    <string name="quota_offset_label">Already used this cycle (GB, from MyWE)</string>
+    <string name="quota_offset_hint">Optional: enter your current MyWE used GB so live router tracking matches your real bill.</string>
+    <string name="usage_router_note">Tracks live router WAN traffic since monitoring began. Use Edit quota to sync with MyWE.</string>
+    <string name="logs_digest_title">Today's digest</string>
+    <string name="logs_digest_line">Devices +%1$d/-%2$d · Security %3$d · Changes %4$d · Admin %5$d · CWMP %6$d</string>
+    <string name="logs_peak_hour">Peak Wi-Fi hour: %1$s</string>
+    <string name="logs_stored_total">Saved local history: %1$d entries (redacted)</string>
+    <string name="logs_alert_changes">Config changes detected (%1$d)</string>
+    <string name="logs_cat_all">All</string>
+    <string name="logs_cat_devices">Devices</string>
+    <string name="logs_cat_security">Security</string>
+    <string name="logs_cat_changes">Changes</string>
+    <string name="logs_cat_admin">Admin</string>
+    <string name="logs_cat_cwmp">CWMP</string>
 </resources>

@@ -77,7 +77,8 @@ data class MainUiState(
     val phoneUsage: Pair<UsagePair, UsagePair>? = null,
     val quotaStats: QuotaStats? = null,
     val quotaGb: Int = 250,
-    val quotaResetDay: Int = 1,
+    val quotaResetDay: Int = 17,
+    val quotaOffsetGb: Double = 0.0,
     val customNames: Map<String, String> = emptyMap(),
     val lastSeen: Map<String, Long> = emptyMap(),
     val newDevices: List<Device> = emptyList(),
@@ -508,9 +509,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun saveQuota(quotaGb: Int, resetDay: Int) {
+    fun saveQuota(quotaGb: Int, resetDay: Int, offsetGb: Double = quotaStore.offsetGb()) {
         viewModelScope.launch(Dispatchers.IO) {
-            quotaStore.save(quotaGb, resetDay)
+            quotaStore.save(quotaGb, resetDay, offsetGb)
             val s = _uiState.value
             val basis = s.homeUsage?.monthBytes ?: s.phoneUsage?.first?.monthBytes
             val stats = basis?.let { quotaStore.compute(it) }
@@ -518,6 +519,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 it.copy(
                     quotaGb = quotaStore.quotaGb(),
                     quotaResetDay = quotaStore.resetDay(),
+                    quotaOffsetGb = quotaStore.offsetGb(),
                     quotaStats = stats,
                 )
             }
