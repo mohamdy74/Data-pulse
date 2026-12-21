@@ -1119,7 +1119,8 @@ private fun SettingsTab(
             }
         }
         if (logs != null && logs.entries.isNotEmpty()) {
-            val logStore = remember { com.datapulse.app.router.RouterLogStore(LocalContext.current) }
+            val logContext = LocalContext.current
+            val logStore = remember(logContext) { com.datapulse.app.router.RouterLogStore(logContext) }
             var mergedLogs by remember(logs) { mutableStateOf(logs.entries) }
             LaunchedEffect(logs) {
                 val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
