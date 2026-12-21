@@ -793,6 +793,7 @@ private fun SettingsGroupHeader(titleRes: Int) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsTab(
     themeMode: String,
