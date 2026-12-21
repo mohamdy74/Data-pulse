@@ -679,9 +679,10 @@ fun DataPulseApp(
             QuotaDialog(
                 currentQuotaGb = state.quotaGb,
                 currentResetDay = state.quotaResetDay,
+                currentOffsetGb = state.quotaOffsetGb,
                 onDismiss = { showQuotaDialog = false },
-                onSave = { qGb, rDay ->
-                    vm.saveQuota(qGb, rDay)
+                onSave = { qGb, rDay, offGb ->
+                    vm.saveQuota(qGb, rDay, offGb)
                     showQuotaDialog = false
                 }
             )
@@ -792,6 +793,7 @@ private fun SettingsGroupHeader(titleRes: Int) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsTab(
     themeMode: String,
@@ -1118,9 +1120,23 @@ private fun SettingsTab(
             }
         }
         if (logs != null && logs.entries.isNotEmpty()) {
-            var logType by remember { mutableStateOf("All") }
+            val logEntries = logs.entries
+            val logContext = LocalContext.current
+            val logStore = remember(logContext) { com.datapulse.app.router.RouterLogStore(logContext) }
+            var mergedLogs by remember(logEntries) { mutableStateOf(logEntries) }
+            LaunchedEffect(logEntries) {
+                val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    logStore.merge(logEntries)
+                }
+                mergedLogs = res
+            }
+            val digest = remember(mergedLogs) { com.datapulse.app.router.RouterLogStore.buildDigest(mergedLogs) }
+            var logCat by remember { mutableStateOf("ALL") }
             var logsExpanded by remember { mutableStateOf(false) }
-            val shownLogs = logs.entries.filter { logType == "All" || it.type == logType }
+            val shownLogs = remember(mergedLogs, logCat) {
+                if (logCat == "ALL") mergedLogs
+                else mergedLogs.filter { com.datapulse.app.router.RouterLogStore.classify(it).name == logCat }
+            }
             Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1128,15 +1144,59 @@ private fun SettingsTab(
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SettingsTitleWithHelp(R.string.logs_title, R.string.help_logs)
-                    Text(
-                        stringResource(
-                            R.string.logs_summary,
-                            logs.entries.size, logs.userCount, logs.systemCount,
-                            logs.securityCount, logs.warningCount,
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = WifiBlue.copy(alpha = 0.12f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                stringResource(R.string.logs_digest_title),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = WifiBlue,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                stringResource(
+                                    R.string.logs_digest_line,
+                                    digest.deviceJoins, digest.deviceDrops, digest.securityDrops,
+                                    digest.configChanges, digest.adminLogins, digest.cwmpEvents,
+                                ),
+                                style = MaterialTheme.typography.bodySmall.ltrNum(),
+                            )
+                            digest.peakHour?.let { hr ->
+                                Text(
+                                    stringResource(R.string.logs_peak_hour, hr),
+                                    style = MaterialTheme.typography.labelSmall.ltrNum(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(
+                                stringResource(R.string.logs_stored_total, digest.totalStored),
+                                style = MaterialTheme.typography.labelSmall.ltrNum(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (digest.latestChanges.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = WarningAmber.copy(alpha = 0.14f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    stringResource(R.string.logs_alert_changes, digest.latestChanges.size),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = WarningAmber,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                digest.latestChanges.forEach { line ->
+                                    Text(line, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
                     Text(
                         stringResource(R.string.logs_redacted_note),
                         style = MaterialTheme.typography.bodySmall,
@@ -1146,20 +1206,18 @@ private fun SettingsTab(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        listOf("All", "User Level", "System", "Security").forEach { t ->
+                        listOf(
+                            "ALL" to R.string.logs_cat_all,
+                            "DEVICES" to R.string.logs_cat_devices,
+                            "SECURITY" to R.string.logs_cat_security,
+                            "CHANGES" to R.string.logs_cat_changes,
+                            "ADMIN" to R.string.logs_cat_admin,
+                            "CWMP" to R.string.logs_cat_cwmp,
+                        ).forEach { (key, resId) ->
                             FilterChip(
-                                selected = logType == t,
-                                onClick = { logType = t },
-                                label = {
-                                    Text(
-                                        when (t) {
-                                            "All" -> stringResource(R.string.logs_type_all)
-                                            "User Level" -> stringResource(R.string.logs_type_user)
-                                            "System" -> stringResource(R.string.logs_type_system)
-                                            else -> stringResource(R.string.logs_type_security)
-                                        }
-                                    )
-                                },
+                                selected = logCat == key,
+                                onClick = { logCat = key },
+                                label = { Text(stringResource(resId)) },
                             )
                         }
                     }
@@ -2352,12 +2410,16 @@ private fun AboutDialog(onDismiss: () -> Unit) {
 private fun QuotaDialog(
     currentQuotaGb: Int,
     currentResetDay: Int,
+    currentOffsetGb: Double,
     onDismiss: () -> Unit,
-    onSave: (Int, Int) -> Unit,
+    onSave: (Int, Int, Double) -> Unit,
 ) {
     var quotaText by remember { mutableStateOf(currentQuotaGb.toString()) }
     var resetText by remember { mutableStateOf(currentResetDay.toString()) }
-    val presets = listOf(140, 200, 250, 400, 600)
+    var offsetText by remember {
+        mutableStateOf(if (currentOffsetGb > 0.0) String.format(java.util.Locale.US, "%.1f", currentOffsetGb) else "")
+    }
+    val presets = listOf(140, 150, 200, 250, 400, 600)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.monthly_quota)) },
@@ -2391,13 +2453,23 @@ private fun QuotaDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedTextField(
+                    value = offsetText,
+                    onValueChange = { v -> offsetText = v.filter { it.isDigit() || it == '.' }.take(6) },
+                    label = { Text(stringResource(R.string.quota_offset_label)) },
+                    supportingText = { Text(stringResource(R.string.quota_offset_hint)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         },
         confirmButton = {
             TextButton(onClick = {
                 val q = quotaText.toIntOrNull()?.coerceIn(10, 5000) ?: currentQuotaGb
                 val r = resetText.toIntOrNull()?.coerceIn(1, 28) ?: currentResetDay
-                onSave(q, r)
+                val off = offsetText.toDoubleOrNull()?.coerceIn(0.0, q.toDouble()) ?: 0.0
+                onSave(q, r, off)
             }) { Text(stringResource(R.string.save)) }
         },
         dismissButton = {
@@ -3425,6 +3497,7 @@ private fun UsageCard(
     ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.home_usage), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.usage_router_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (home == null) {
                 Text(
                     stringResource(R.string.usage_empty_hint),
@@ -3605,28 +3678,35 @@ private fun Usage7DayChartCard(points: List<DailyUsagePoint>) {
                 verticalAlignment = Alignment.Bottom,
             ) {
                 points.forEach { pt ->
-                    val frac = (pt.bytes.toFloat() / maxBytes.toFloat()).coerceIn(0f, 1f)
+                    val hasData = pt.bytes > 0L
+                    val frac = if (hasData) (pt.bytes.toFloat() / maxBytes.toFloat()).coerceIn(0.12f, 1f) else 0f
                     Column(
                         modifier = Modifier.weight(1f),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Box(
-                            modifier = Modifier.fillMaxWidth(0.7f).height(64.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(trackColor),
+                            modifier = Modifier.fillMaxWidth(0.72f).height(68.dp),
                             contentAlignment = Alignment.BottomCenter,
                         ) {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().fillMaxHeight(frac)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(barColor)
-                            )
+                            if (hasData) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().fillMaxHeight(frac)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(barColor)
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().height(4.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(trackColor.copy(alpha = 0.55f))
+                                )
+                            }
                         }
                         Text(
                             pt.dayLabel,
                             fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (hasData) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                         )
                     }

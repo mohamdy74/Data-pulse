@@ -416,7 +416,7 @@
     <string name="quota_offset_label">Already used this cycle (GB, from MyWE)</string>
     <string name="quota_offset_hint">Optional: enter your current MyWE used GB so live router tracking matches your real bill.</string>
     <string name="usage_router_note">Tracks live router WAN traffic since monitoring began. Use Edit quota to sync with MyWE.</string>
-    <string name="logs_digest_title">Today's digest</string>
+    <string name="logs_digest_title">Today\'s digest</string>
     <string name="logs_digest_line">Devices +%1$d/-%2$d · Security %3$d · Changes %4$d · Admin %5$d · CWMP %6$d</string>
     <string name="logs_peak_hour">Peak Wi-Fi hour: %1$s</string>
     <string name="logs_stored_total">Saved local history: %1$d entries (redacted)</string>
