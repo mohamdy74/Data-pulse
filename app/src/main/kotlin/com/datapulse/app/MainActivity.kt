@@ -102,6 +102,7 @@ import com.datapulse.app.router.RouterPingResult
 import com.datapulse.app.router.RouterTraceResult
 import com.datapulse.app.router.NeighborAp
 import com.datapulse.app.router.WanDslInfo
+import com.datapulse.app.router.WifiSettings
 import com.datapulse.app.router.classifyDevice
 import com.datapulse.app.ui.copyText
 import com.datapulse.app.ui.formatBytes
@@ -119,7 +120,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.util.Locale
-import com.datapulse.app.router.WifiSettings
 
 class MainActivity : FragmentActivity() {
     override fun attachBaseContext(newBase: Context) {
@@ -1498,6 +1498,7 @@ private fun SettingsTab(
                 }
             }
         }
+        GuestWifiCard()
         if (wanDsl != null && (wanDsl.profile.isNotBlank() || wanDsl.dslMode.isNotBlank())) {
             var pendingDsl by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
             Card(
@@ -3312,6 +3313,13 @@ private fun DashboardView(
                     onApplyWifi = { w, pw -> vm.applyWifi(w, pw) },
                     onSetFirewallHigh = { vm.applyFirewallLevel("High") },
                     onDisableDmz = { vm.disableDmz() },
+                )
+            }
+
+            item(key = "wifi_profiles", contentType = "wifi_profiles") {
+                WifiProfilesCard(
+                    currentWifi = d.wifi,
+                    onApplyWifi = { w, pw -> vm.applyWifi(w, pw) },
                 )
             }
 

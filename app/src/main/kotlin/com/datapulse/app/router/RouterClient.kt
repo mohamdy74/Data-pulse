@@ -2671,4 +2671,85 @@ class RouterClient(
         }
         clearCookies()
     }
+
+    // --- Guest SSID2 & Per-SSID MAC Filter (verified live HAR 2026-12-30) ---
+
+    suspend fun fetchGuestSsid(user: String, password: String): GuestSsidSettings? {
+        val probe = fetch(user, password, FetchMode.HOME)
+        if (probe is RouterResult.Fail) return null
+        val raw = runCatching { request("/api/ntwk/wlan_ssids?showpass=false") }.getOrNull() ?: return null
+        if (lastStatus !in 200..299) return null
+        return GuestWifiProtocol.parseGuestSsid(raw)
+    }
+
+    suspend fun applyGuestSsid(
+        user: String,
+        password: String,
+        settings: GuestSsidSettings,
+        newPassword: String,
+    ): String? {
+        val probe = fetch(user, password, FetchMode.HOME)
+        if (probe is RouterResult.Fail) return "login: " + probe.detail
+        var (param, token) = freshCsrf() ?: return "csrf not found"
+        val body = GuestWifiProtocol.buildWlanSsidPayload(param, token, settings, newPassword)
+        val reply = runCatching { request("/api/ntwk/wlan_ssids?showpass=false", body) }.getOrNull()
+            ?: return "no write reply (wlan_ssids)"
+        val status = lastStatus
+        val parsed = GuestWifiProtocol.parseWlanSsidResponse(reply)
+        // Rotate CSRF immediately if returned by router.
+        if (!parsed.csrfParam.isNullOrBlank() && !parsed.csrfToken.isNullOrBlank()) {
+            param = parsed.csrfParam
+            token = parsed.csrfToken
+        }
+        if (!parsed.ok) return "errcode=${parsed.errCode} via /api/ntwk/wlan_ssids"
+        if (status !in 200..204) return "HTTP $status via /api/ntwk/wlan_ssids"
+
+        // Poll wlaneffect every 1s until effective (max 15 tries).
+        for (attempt in 0 until 15) {
+            delay(1000)
+            val eff = runCatching { JSONObject(request("/api/ntwk/wlaneffect")) }.getOrNull()
+            if (eff?.optBoolean("haseffective") == true) break
+        }
+
+        // Read-back verification.
+        val backRaw = runCatching { request("/api/ntwk/wlan_ssids?showpass=false") }.getOrNull()
+            ?: return "applied, read-back unavailable"
+        val back = GuestWifiProtocol.parseGuestSsid(backRaw)
+            ?: return "applied, read-back unavailable"
+        val ok = back.enable == settings.enable && back.ssid == settings.ssid.trim()
+        return if (ok) null else "read-back mismatch (enable=${back.enable}, ssid=${back.ssid})"
+    }
+
+    suspend fun fetchSsidMacFilters(user: String, password: String): List<SsidMacFilter> {
+        val probe = fetch(user, password, FetchMode.HOME)
+        if (probe is RouterResult.Fail) return emptyList()
+        val raw = runCatching { request("/api/ntwk/wlanfilterone") }.getOrNull() ?: return emptyList()
+        if (lastStatus !in 200..299) return emptyList()
+        return GuestWifiProtocol.parseSsidMacFilters(raw)
+    }
+
+    suspend fun applySsidMacFilter(
+        user: String,
+        password: String,
+        filter: SsidMacFilter,
+    ): String? {
+        val probe = fetch(user, password, FetchMode.HOME)
+        if (probe is RouterResult.Fail) return "login: " + probe.detail
+        val (param, token) = freshCsrf() ?: return "csrf not found"
+        val body = GuestWifiProtocol.buildSsidMacFilterPayload(param, token, filter)
+        val reply = runCatching { request("/api/ntwk/wlanfilterone", body) }.getOrNull()
+            ?: return "no write reply (wlanfilterone)"
+        val status = lastStatus
+        val parsed = GuestWifiProtocol.parseWlanSsidResponse(reply)
+        if (!parsed.ok) return "errcode=${parsed.errCode} via /api/ntwk/wlanfilterone"
+        if (status !in 200..204) return "HTTP $status via /api/ntwk/wlanfilterone"
+
+        // Read-back verification.
+        val backRaw = runCatching { request("/api/ntwk/wlanfilterone") }.getOrNull()
+            ?: return "applied, read-back unavailable"
+        val back = GuestWifiProtocol.parseSsidMacFilters(backRaw).firstOrNull { it.id == filter.id }
+            ?: return "applied, read-back unavailable"
+        val ok = back.enabled == filter.enabled && back.policy == (if (filter.policy == 1) 1 else 0)
+        return if (ok) null else "read-back mismatch (enabled=${back.enabled}, policy=${back.policy})"
+    }
 }
