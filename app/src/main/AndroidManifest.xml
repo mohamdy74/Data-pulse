@@ -21,6 +21,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
         <receiver
             android:name=".widget.DataPulseWidget"
@@ -31,6 +34,50 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_datapulse_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.DataPulseQuotaWidget"
+            android:exported="true"
+            android:label="@string/widget_label_quota">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quota_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.DataPulseLineWidget"
+            android:exported="true"
+            android:label="@string/widget_label_line">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_line_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.DataPulseDevicesWidget"
+            android:exported="true"
+            android:label="@string/widget_label_devices">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_devices_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.DataPulseLogsWidget"
+            android:exported="true"
+            android:label="@string/widget_label_logs">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_logs_info" />
         </receiver>
         <provider
             android:name="androidx.core.content.FileProvider"

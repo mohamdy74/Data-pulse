@@ -508,6 +508,10 @@ fun DataPulseApp(
                                             onRouterPing = { vm.runRouterPing(it) },
                                             onRouterTraceroute = { vm.runRouterTraceroute(it) },
                                             onLoadNeighborAps = { vm.loadNeighborAps() },
+                                            currentWifi = state.dashboard?.wifi,
+                                            onApplyWifiChannel = { ch ->
+                                                state.dashboard?.wifi?.let { w -> vm.applyWifi(w.copy(channel = ch.toString()), "") }
+                                            },
                                             onReboot = { vm.rebootRouter() },
                                             onBackup = { vm.downloadConfigBackup(it) },
                                             adminPwdBusy = state.adminPwdBusy,
@@ -882,6 +886,8 @@ private fun SettingsTab(
     onRouterPing: (String) -> Unit,
     onRouterTraceroute: (String) -> Unit,
     onLoadNeighborAps: () -> Unit,
+    currentWifi: WifiSettings? = null,
+    onApplyWifiChannel: (Int) -> Unit = {},
     onReboot: () -> Unit,
     onBackup: (android.net.Uri) -> Unit,
     adminPwdBusy: Boolean,
@@ -1102,6 +1108,11 @@ private fun SettingsTab(
                         else stringResource(R.string.diag_neighbors_count, aps.size),
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    NeighborChannelChart(
+                        aps = aps,
+                        wifi = currentWifi,
+                        onApplyChannel = onApplyWifiChannel,
+                    )
                     aps.take(20).forEach { ap ->
                         Text(
                             stringResource(R.string.diag_neighbor_row, ap.ssid.ifBlank { "—" }, ap.channel, ap.rssi),
@@ -1123,6 +1134,7 @@ private fun SettingsTab(
             val logEntries = logs.entries
             val logContext = LocalContext.current
             val logStore = remember(logContext) { com.datapulse.app.router.RouterLogStore(logContext) }
+            val diagStore = remember(logContext) { com.datapulse.app.router.RouterDiagnosticsStore(logContext) }
             var mergedLogs by remember(logEntries) { mutableStateOf(logEntries) }
             LaunchedEffect(logEntries) {
                 val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -1130,83 +1142,84 @@ private fun SettingsTab(
                 }
                 mergedLogs = res
             }
-            val digest = remember(mergedLogs) { com.datapulse.app.router.RouterLogStore.buildDigest(mergedLogs) }
-            var logCat by remember { mutableStateOf("ALL") }
+            val discTimes = remember(logEntries) { diagStore.disconnects().map { it.timestampMs } }
+            val digest = remember(mergedLogs, discTimes) {
+                com.datapulse.app.router.RouterLogStore.buildDigest(mergedLogs, discTimes)
+            }
+            var logCat by remember { mutableStateOf("INSIGHTS") }
+            var logQuery by remember { mutableStateOf("") }
             var logsExpanded by remember { mutableStateOf(false) }
-            val shownLogs = remember(mergedLogs, logCat) {
-                if (logCat == "ALL") mergedLogs
+            val shownLogs = remember(mergedLogs, logCat, logQuery) {
+                val byCat = if (logCat == "ALL" || logCat == "INSIGHTS") mergedLogs
                 else mergedLogs.filter { com.datapulse.app.router.RouterLogStore.classify(it).name == logCat }
+                val q = logQuery.trim()
+                if (q.isEmpty()) byCat
+                else byCat.filter {
+                    it.content.contains(q, ignoreCase = true) ||
+                        it.type.contains(q, ignoreCase = true) ||
+                        it.date.contains(q, ignoreCase = true)
+                }
             }
             Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SettingsTitleWithHelp(R.string.logs_title, R.string.help_logs)
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = WifiBlue.copy(alpha = 0.12f),
-                        modifier = Modifier.fillMaxWidth(),
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(
-                                stringResource(R.string.logs_digest_title),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = WifiBlue,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                stringResource(
-                                    R.string.logs_digest_line,
-                                    digest.deviceJoins, digest.deviceDrops, digest.securityDrops,
-                                    digest.configChanges, digest.adminLogins, digest.cwmpEvents,
-                                ),
-                                style = MaterialTheme.typography.bodySmall.ltrNum(),
-                            )
-                            digest.peakHour?.let { hr ->
-                                Text(
-                                    stringResource(R.string.logs_peak_hour, hr),
-                                    style = MaterialTheme.typography.labelSmall.ltrNum(),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Text(
-                                stringResource(R.string.logs_stored_total, digest.totalStored),
-                                style = MaterialTheme.typography.labelSmall.ltrNum(),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        SettingsTitleWithHelp(R.string.logs_title, R.string.help_logs)
+                        Text(
+                            "${digest.totalStored}/2000 · ${stringResource(R.string.logs_days_covered, digest.daysCovered)}",
+                            style = MaterialTheme.typography.labelSmall.ltrNum(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
-                    if (digest.latestChanges.isNotEmpty()) {
+
+                    // Clean 2x3 KPI metric tiles
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Surface(
+                            modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
-                            color = WarningAmber.copy(alpha = 0.14f),
-                            modifier = Modifier.fillMaxWidth(),
+                            color = DataGreen.copy(alpha = 0.12f),
                         ) {
-                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    stringResource(R.string.logs_alert_changes, digest.latestChanges.size),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = WarningAmber,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                digest.latestChanges.forEach { line ->
-                                    Text(line, style = MaterialTheme.typography.labelSmall)
-                                }
+                            Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                Text(stringResource(R.string.logs_cat_devices), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("+${digest.deviceJoins} / -${digest.deviceDrops}", style = MaterialTheme.typography.titleSmall.ltrNum(), color = DataGreen, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            color = (if (digest.security.isSpike) MaterialTheme.colorScheme.error else WarningAmber).copy(alpha = 0.12f),
+                        ) {
+                            Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                Text(stringResource(R.string.logs_cat_security), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${digest.securityDrops}", style = MaterialTheme.typography.titleSmall.ltrNum(), color = if (digest.security.isSpike) MaterialTheme.colorScheme.error else WarningAmber, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            color = (if (digest.configChanges > 0) MaterialTheme.colorScheme.error else WifiBlue).copy(alpha = 0.12f),
+                        ) {
+                            Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                Text(stringResource(R.string.logs_cat_changes), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${digest.configChanges}", style = MaterialTheme.typography.titleSmall.ltrNum(), color = if (digest.configChanges > 0) MaterialTheme.colorScheme.error else WifiBlue, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
-                    Text(
-                        stringResource(R.string.logs_redacted_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+
+                    // View / category switcher
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         listOf(
+                            "INSIGHTS" to R.string.logs_tab_insights,
                             "ALL" to R.string.logs_cat_all,
                             "DEVICES" to R.string.logs_cat_devices,
                             "SECURITY" to R.string.logs_cat_security,
@@ -1221,26 +1234,253 @@ private fun SettingsTab(
                             )
                         }
                     }
-                    val visibleLogs = if (logsExpanded) shownLogs else shownLogs.take(15)
-                    visibleLogs.forEach { e ->
-                        Column {
+
+                    if (logCat == "INSIGHTS") {
+                        // 24-hour Wi-Fi activity mini bar chart
+                        val maxHr = (digest.hourlyActivity.maxOrNull() ?: 1).coerceAtLeast(1)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(stringResource(R.string.logs_activity_24h), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                    digest.peakHour?.let {
+                                        Text(stringResource(R.string.logs_peak_hour, it), style = MaterialTheme.typography.labelSmall.ltrNum(), color = WifiBlue)
+                                    }
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth().height(34.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalAlignment = Alignment.Bottom,
+                                ) {
+                                    digest.hourlyActivity.forEachIndexed { hr, count ->
+                                        val frac = (count.toFloat() / maxHr.toFloat()).coerceIn(if (count > 0) 0.15f else 0.06f, 1f)
+                                        val isPeak = digest.peakHour == String.format("%02d:00", hr)
+                                        Box(
+                                            Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight(frac)
+                                                .background(
+                                                    color = when {
+                                                        isPeak -> WifiBlue
+                                                        count > 0 -> DataGreen.copy(alpha = 0.65f)
+                                                        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                                    },
+                                                    shape = RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp),
+                                                ),
+                                        )
+                                    }
+                                }
+                                if (digest.flappingBursts > 0) {
+                                    Text(
+                                        stringResource(R.string.logs_flapping_badge, digest.flappingBursts),
+                                        style = MaterialTheme.typography.labelSmall.ltrNum(),
+                                        color = WarningAmber,
+                                    )
+                                }
+                            }
+                        }
+
+                        // Security Breakdown Card
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = (if (digest.security.isSpike) MaterialTheme.colorScheme.error else WarningAmber).copy(alpha = 0.10f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(stringResource(R.string.logs_sec_title), style = MaterialTheme.typography.labelMedium, color = if (digest.security.isSpike) MaterialTheme.colorScheme.error else WarningAmber, fontWeight = FontWeight.SemiBold)
+                                    if (digest.security.isSpike) {
+                                        Text(stringResource(R.string.logs_sec_spike), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Text(
+                                    stringResource(
+                                        R.string.logs_sec_row,
+                                        digest.security.synFlood, digest.security.icmpFlood,
+                                        digest.security.arpAttack, digest.security.intrusionDrop,
+                                        digest.security.other,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall.ltrNum(),
+                                )
+                                digest.security.peakHour?.let {
+                                    Text(stringResource(R.string.logs_sec_peak, it), style = MaterialTheme.typography.labelSmall.ltrNum(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+
+                        // Admin Login Audit Card
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(stringResource(R.string.logs_admin_title), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    stringResource(
+                                        R.string.logs_admin_row,
+                                        digest.adminAudit.todayLogins,
+                                        digest.adminAudit.failedLogins,
+                                        digest.adminAudit.duplicateLogins,
+                                        digest.adminAudit.unusualHourLogins,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall.ltrNum(),
+                                )
+                            }
+                        }
+
+                        // ISP / CWMP Audit Card
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = WifiBlue.copy(alpha = 0.10f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(stringResource(R.string.logs_cwmp_title), style = MaterialTheme.typography.labelMedium, color = WifiBlue, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    stringResource(
+                                        R.string.logs_cwmp_row,
+                                        digest.cwmpAudit.todayEvents,
+                                        digest.cwmpAudit.totalEvents,
+                                        digest.cwmpAudit.sntpSyncs,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall.ltrNum(),
+                                )
+                                digest.cwmpAudit.lastSeenAt?.let {
+                                    Text(stringResource(R.string.logs_cwmp_last, it), style = MaterialTheme.typography.labelSmall.ltrNum(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (digest.cwmpAudit.changesAfterCwmp > 0) {
+                                    Text(stringResource(R.string.logs_cwmp_changes, digest.cwmpAudit.changesAfterCwmp), style = MaterialTheme.typography.labelSmall.ltrNum(), color = WarningAmber)
+                                }
+                            }
+                        }
+
+                        // Stability & Gap Report Card
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(stringResource(R.string.logs_stability_title), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    if (digest.stability.longestGapMinutes >= 15 && digest.stability.longestGapWindow != null) {
+                                        stringResource(R.string.logs_stability_gap, digest.stability.longestGapMinutes, digest.stability.longestGapWindow!!)
+                                    } else {
+                                        stringResource(R.string.logs_stability_none)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.ltrNum(),
+                                )
+                                Text(
+                                    stringResource(
+                                        R.string.logs_stability_disc,
+                                        digest.stability.disconnectsLast24h,
+                                        digest.stability.systemEventsToday,
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall.ltrNum(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        // Config Change Alert Card
+                        if (digest.latestChanges.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = WarningAmber.copy(alpha = 0.14f),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        stringResource(R.string.logs_alert_changes, digest.latestChanges.size),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = WarningAmber,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    digest.latestChanges.forEach { line ->
+                                        Text(line, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // Search bar for log entries
+                        OutlinedTextField(
+                            value = logQuery,
+                            onValueChange = { logQuery = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            placeholder = { Text(stringResource(R.string.logs_search_hint)) },
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        val visibleLogs = if (logsExpanded) shownLogs else shownLogs.take(20)
+                        if (visibleLogs.isEmpty()) {
                             Text(
-                                "${e.date} · ${e.type} · ${e.level}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (e.level == "Warning" || e.level == "Error")
-                                    WarningAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                stringResource(R.string.logs_empty_filter),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Text(e.content, style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            visibleLogs.forEach { e ->
+                                val cat = com.datapulse.app.router.RouterLogStore.classify(e)
+                                val pillColor = when (cat) {
+                                    com.datapulse.app.router.LogCategory.DEVICES -> DataGreen
+                                    com.datapulse.app.router.LogCategory.SECURITY -> WarningAmber
+                                    com.datapulse.app.router.LogCategory.CHANGES -> MaterialTheme.colorScheme.error
+                                    com.datapulse.app.router.LogCategory.ADMIN -> WifiBlue
+                                    com.datapulse.app.router.LogCategory.CWMP -> WifiBlue
+                                    com.datapulse.app.router.LogCategory.OTHER -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                cat.name,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = pillColor,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                            Text(
+                                                e.date.take(19),
+                                                style = MaterialTheme.typography.labelSmall.ltrNum(),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Text(e.content, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                        if (shownLogs.size > 20) {
+                            TextButton(onClick = { logsExpanded = !logsExpanded }) {
+                                Text(
+                                    if (logsExpanded) stringResource(R.string.logs_show_less)
+                                    else stringResource(R.string.logs_show_all, shownLogs.size)
+                                )
+                            }
                         }
                     }
-                    if (shownLogs.size > 15) {
-                        TextButton(onClick = { logsExpanded = !logsExpanded }) {
-                            Text(
-                                if (logsExpanded) stringResource(R.string.logs_show_less)
-                                else stringResource(R.string.logs_show_all, shownLogs.size)
-                            )
-                        }
-                    }
+
+                    Text(
+                        stringResource(R.string.logs_redacted_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     TextButton(onClick = { logsLauncher.launch("router-logs-redacted.txt") }) {
                         Text(stringResource(R.string.logs_export))
                     }
@@ -1362,6 +1602,11 @@ private fun SettingsTab(
                             ) { Text(stringResource(R.string.parental_add)) }
                         }
                     }
+                    ParentalQuickPresets(
+                        busy = parentalBusy,
+                        urlFull = parental.urlFull,
+                        onBlockDomain = onAddUrlFilter,
+                    )
                     if (parental.urlEnabledCount < parental.urlFilterCount) {
                         Button(
                             onClick = onEnableAllUrlFilters,
@@ -3057,6 +3302,16 @@ private fun DashboardView(
                         )
                     }
                 }
+            }
+
+            item(key = "power_strip", contentType = "power_strip") {
+                PowerControlStrip(
+                    d = d,
+                    onlineCount = onlineCount,
+                    onApplyWifi = { w, pw -> vm.applyWifi(w, pw) },
+                    onSetFirewallHigh = { vm.applyFirewallLevel("High") },
+                    onDisableDmz = { vm.disableDmz() },
+                )
             }
 
             item(key = "live", contentType = "live") {

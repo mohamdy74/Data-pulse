@@ -32,6 +32,17 @@ class BackgroundMonitorWorker(
             val quotaStore = QuotaStore(ctx)
             val stats = usage?.monthBytes?.let { quotaStore.compute(it) }
             QuotaAlert(ctx).check(stats, quotaStore.resetDay())
+            val logStore = RouterLogStore(ctx)
+            val mergedLogs = d.logs?.entries?.let { if (it.isNotEmpty()) logStore.merge(it) else logStore.load() } ?: logStore.load()
+            val discs24 = RouterDiagnosticsStore(ctx).recordUptime(d.uptimeSec)
+            val logDigest = RouterLogStore.buildDigest(mergedLogs, discs24.map { it.timestampMs })
+            LineHealthStore(ctx).record(d.downMbps, d.snrDown, d.crcDown)
+            val driftDiffs = ConfigDriftStore(ctx).detect(d.wifi, d.security)
+            val secAlerts = SecurityAlerts(ctx)
+            secAlerts.checkConfigDrift(driftDiffs)
+            secAlerts.checkSecuritySpike(logDigest)
+            secAlerts.checkLineDrop(discs24)
+            val qPct = stats?.let { (it.fraction * 100f).toInt().coerceIn(0, 100) } ?: -1
             val online = d.devices.count { it.active }
             DataPulseWidget.saveSnapshot(
                 context = ctx,
@@ -39,6 +50,30 @@ class BackgroundMonitorWorker(
                 maxClients = d.wifi?.maxClients ?: 32,
                 todayBytes = usage?.todayBytes ?: 0L,
                 status = d.dslStatus ?: "OK",
+                downMbps = d.downMbps ?: 0.0,
+                upMbps = d.upMbps ?: 0.0,
+                snrDown = d.snrDown.orEmpty(),
+                snrUp = d.snrUp.orEmpty(),
+                attenDown = d.attenDown.orEmpty(),
+                attenUp = d.attenUp.orEmpty(),
+                crcDown = d.crcDown ?: -1L,
+                uptimeSec = d.uptimeSec ?: -1L,
+                ssid = d.ssid.orEmpty(),
+                channel = d.channel.orEmpty(),
+                quotaPct = qPct,
+                quotaUsedGb = stats?.usedGb ?: 0.0,
+                quotaTotalGb = stats?.quotaGb ?: 0,
+                quotaRemainingGb = stats?.remainingGb ?: 0.0,
+                quotaDaysLeft = stats?.daysLeft ?: -1,
+                quotaCycleLeft = stats?.daysInCycleLeft ?: -1,
+                logJoins = logDigest.deviceJoins,
+                logDrops = logDigest.deviceDrops,
+                logSecurity = logDigest.securityDrops,
+                logChanges = logDigest.configChanges,
+                logAdmin = logDigest.adminLogins,
+                logCwmp = logDigest.cwmpEvents,
+                logPeakHour = logDigest.peakHour.orEmpty(),
+                logStoredTotal = logDigest.totalStored,
             )
             DataPulseWidget.refreshAll(ctx)
         }

@@ -355,15 +355,52 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         lastAdviceChannel = r.dashboard.channel; lastAdviceValue = it
                     }
                     val discs = diagnosticsStore.recordUptime(r.dashboard.uptimeSec, now)
+                    com.datapulse.app.router.LineHealthStore(getApplication()).record(
+                        r.dashboard.downMbps, r.dashboard.snrDown, r.dashboard.crcDown, now
+                    )
                     val peak = routerSpeed?.first?.let { diagnosticsStore.recordSpeedSample(it, now) } ?: diagnosticsStore.peakToday()
                     val onlineCount = r.dashboard.devices.count { it.active }
                     val maxClients = r.dashboard.wifi?.maxClients ?: 32
                     val todayBytes = home?.todayBytes ?: 0L
                     val statusStr = r.dashboard.dslStatus ?: "OK"
-                    val widgetKey = "$onlineCount|$maxClients|$todayBytes|$statusStr"
+                    val logStore = com.datapulse.app.router.RouterLogStore(getApplication())
+                    val mergedLogs = r.dashboard.logs?.entries?.let { if (it.isNotEmpty()) logStore.merge(it) else logStore.load() } ?: logStore.load()
+                    val logDigest = com.datapulse.app.router.RouterLogStore.buildDigest(mergedLogs, discs.map { it.timestampMs })
+                    val qPct = qStats?.let { (it.fraction * 100f).toInt().coerceIn(0, 100) } ?: -1
+                    val widgetKey = "$onlineCount|$maxClients|$todayBytes|$statusStr|$qPct|${logDigest.totalStored}|${logDigest.configChanges}|${logDigest.securityDrops}"
                     if (widgetKey != lastWidgetKey || now - lastWidgetAt > 30_000L) {
                         lastWidgetKey = widgetKey; lastWidgetAt = now
-                        DataPulseWidget.saveSnapshot(getApplication(), onlineCount, maxClients, todayBytes, statusStr)
+                        DataPulseWidget.saveSnapshot(
+                            context = getApplication(),
+                            onlineCount = onlineCount,
+                            maxClients = maxClients,
+                            todayBytes = todayBytes,
+                            status = statusStr,
+                            downMbps = r.dashboard.downMbps ?: 0.0,
+                            upMbps = r.dashboard.upMbps ?: 0.0,
+                            snrDown = r.dashboard.snrDown.orEmpty(),
+                            snrUp = r.dashboard.snrUp.orEmpty(),
+                            attenDown = r.dashboard.attenDown.orEmpty(),
+                            attenUp = r.dashboard.attenUp.orEmpty(),
+                            crcDown = r.dashboard.crcDown ?: -1L,
+                            uptimeSec = r.dashboard.uptimeSec ?: -1L,
+                            ssid = r.dashboard.ssid.orEmpty(),
+                            channel = r.dashboard.channel.orEmpty(),
+                            quotaPct = qPct,
+                            quotaUsedGb = qStats?.usedGb ?: 0.0,
+                            quotaTotalGb = qStats?.quotaGb ?: 0,
+                            quotaRemainingGb = qStats?.remainingGb ?: 0.0,
+                            quotaDaysLeft = qStats?.daysLeft ?: -1,
+                            quotaCycleLeft = qStats?.daysInCycleLeft ?: -1,
+                            logJoins = logDigest.deviceJoins,
+                            logDrops = logDigest.deviceDrops,
+                            logSecurity = logDigest.securityDrops,
+                            logChanges = logDigest.configChanges,
+                            logAdmin = logDigest.adminLogins,
+                            logCwmp = logDigest.cwmpEvents,
+                            logPeakHour = logDigest.peakHour.orEmpty(),
+                            logStoredTotal = logDigest.totalStored,
+                        )
                         DataPulseWidget.refreshAll(getApplication())
                     }
                     PollSuccess(r.dashboard, home, phoneUpdated, phone, routerSpeed, fresh, seenUpdate, qStats, daily, chAdv, discs, peak)
