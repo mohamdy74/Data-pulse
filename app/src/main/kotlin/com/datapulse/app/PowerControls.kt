@@ -121,83 +121,14 @@ internal fun PowerControlStrip(
         val exposedFwd = fwd?.enabledCount ?: 0
         val isLocked = wifi != null && wifi.maxClients <= onlineCount.coerceAtLeast(1) && wifi.maxClients < 32
 
-        Card(
+        if (wifi != null || !fwHigh || dmzOn) Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    stringResource(R.string.power_shield_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Firewall pill
-                    Surface(
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        color = (if (fwHigh) DataGreen else WarningAmber).copy(alpha = 0.12f),
-                    ) {
-                        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                            Text(
-                                stringResource(R.string.power_fw_label),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                sec?.firewallLevel?.ifBlank { "—" } ?: "—",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (fwHigh) DataGreen else WarningAmber,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                    // DMZ pill
-                    Surface(
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        color = (if (dmzOn) MaterialTheme.colorScheme.error else DataGreen).copy(alpha = 0.12f),
-                    ) {
-                        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                            Text(
-                                "DMZ",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                if (dmzOn) "ON" else "OFF",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (dmzOn) MaterialTheme.colorScheme.error else DataGreen,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                    // Forwarding pill
-                    Surface(
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        color = (if (exposedFwd > 0) WarningAmber else DataGreen).copy(alpha = 0.12f),
-                    ) {
-                        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                            Text(
-                                stringResource(R.string.power_fwd_label),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                "$exposedFwd",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (exposedFwd > 0) WarningAmber else DataGreen,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                }
-
-                // 1-tap remediation / lockdown actions
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Compact 1-row quick controls (Firewall/DMZ/Lock Wi-Fi)
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

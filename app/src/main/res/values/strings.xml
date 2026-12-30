@@ -514,4 +514,6 @@
     <string name="wprofile_delete">Delete custom mode</string>
     <string name="wprofile_confirm_title">Switch to %1$s?</string>
     <string name="wprofile_confirm_body">Mode %1$s · Power %2$s · Rate %3$s · Max devices %4$d. All devices on the main Wi-Fi will reconnect briefly.</string>
+    <string name="kpi_online">Online</string>
+    <string name="kpi_quota">Quota</string>
 </resources>

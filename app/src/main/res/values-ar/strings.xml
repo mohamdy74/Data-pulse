@@ -514,4 +514,6 @@
     <string name="wprofile_delete">حذف المود</string>
     <string name="wprofile_confirm_title">تفعيل %1$s؟</string>
     <string name="wprofile_confirm_body">الوضع %1$s · القوة %2$s · المعدّل %3$s · أقصى أجهزة %4$d. الأجهزة هتفصل وترجع في لحظات.</string>
+    <string name="kpi_online">متصل</string>
+    <string name="kpi_quota">الباقة</string>
 </resources>

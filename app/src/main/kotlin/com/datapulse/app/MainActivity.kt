@@ -1167,11 +1167,7 @@ private fun SettingsTab(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         SettingsTitleWithHelp(R.string.logs_title, R.string.help_logs)
                         Text(
                             "${digest.totalStored}/2000 · ${stringResource(R.string.logs_days_covered, digest.daysCovered)}",
@@ -1740,596 +1736,6 @@ private fun SettingsTab(
                     },
                     dismissButton = {
                         TextButton(onClick = { dmzConfirm = false }) { Text(stringResource(R.string.cancel)) }
-                    },
-                )
-            }
-        }
-        if (forwarding != null) {
-            var pendingRule by remember { mutableStateOf<ForwardingRule?>(null) }
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SettingsTitleWithHelp(R.string.forwarding_title, R.string.help_forwarding)
-                    Text(
-                        stringResource(
-                            R.string.forwarding_summary,
-                            forwarding.portMappingCount, forwarding.portTriggerCount,
-                            forwarding.multiNatCount, forwarding.enabledCount,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall.ltrNum(),
-                    )
-                    if (forwarding.cgnat) {
-                        Text(
-                            stringResource(R.string.forwarding_cgnat),
-                            color = WarningAmber,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    if (forwarding.rules.isEmpty()) {
-                        Text(
-                            stringResource(R.string.forwarding_none),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    forwarding.rules.forEach { rule ->
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                rule.name + " · " + rule.kind,
-                                style = MaterialTheme.typography.bodyMedium.ltrNum(),
-                                color = if (rule.enabled) WarningAmber
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            if (rule.enabled) {
-                                Button(
-                                    onClick = { pendingRule = rule },
-                                    enabled = !forwardingBusy,
-                                    colors = ButtonDefaults.buttonColors(containerColor = WifiBlue),
-                                    shape = RoundedCornerShape(12.dp),
-                                ) { Text(stringResource(R.string.forwarding_disable)) }
-                            }
-                        }
-                    }
-                    Text(stringResource(R.string.alg_title), style = MaterialTheme.typography.titleSmall)
-                    listOf(
-                        Triple("PPTPEnable", R.string.alg_pptp, forwarding.pptpAlg),
-                        Triple("H323Enable", R.string.alg_h323, forwarding.h323Alg),
-                        Triple("RTSPEnable", R.string.alg_rtsp, forwarding.rtspAlg),
-                        Triple("SIPEnable", R.string.alg_sip, forwarding.sipAlg),
-                    ).forEach { (key, labelRes, on) ->
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(stringResource(labelRes), style = MaterialTheme.typography.bodyMedium)
-                            Switch(
-                                checked = on,
-                                // Safe direction only: ALG can be turned
-                                // off from the app, never on.
-                                enabled = on && !forwardingBusy,
-                                onCheckedChange = { if (!it) onDisableAlg(key) },
-                            )
-                        }
-                    }
-                    if (forwardingBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (forwardingMsg != null) {
-                        Text(
-                            if (forwardingMsg == "OK") stringResource(R.string.forwarding_ok)
-                            else stringResource(R.string.forwarding_failed, forwardingMsg),
-                            color = if (forwardingMsg == "OK") DataGreen else MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-            }
-            pendingRule?.let { rule ->
-                AlertDialog(
-                    onDismissRequest = { pendingRule = null },
-                    title = { Text(stringResource(R.string.forwarding_disable)) },
-                    text = { Text(stringResource(R.string.forwarding_disable_confirm, rule.name)) },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            pendingRule = null
-                            onDisableForwardingRule(rule.kind, rule.id)
-                        }) { Text(stringResource(R.string.forwarding_disable), color = WarningAmber) }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { pendingRule = null }) { Text(stringResource(R.string.cancel)) }
-                    },
-                )
-            }
-        }
-        if (services != null) {
-            var ddnsConfirm by remember { mutableStateOf(false) }
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SettingsTitleWithHelp(R.string.services_title, R.string.help_services)
-                    Text(
-                        if (services.ddnsEnabled) stringResource(
-                            R.string.ddns_on, services.ddnsProvider.ifBlank { "-" },
-                        ) else stringResource(R.string.ddns_off),
-                        color = if (services.ddnsEnabled) WarningAmber
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium.ltrNum(),
-                    )
-                    Text(
-                        stringResource(R.string.ddns_note),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    if (services.ddnsEnabled) {
-                        Button(
-                            onClick = { ddnsConfirm = true },
-                            enabled = !servicesBusy,
-                            colors = ButtonDefaults.buttonColors(containerColor = WifiBlue),
-                            shape = RoundedCornerShape(12.dp),
-                        ) { Text(stringResource(R.string.ddns_disable)) }
-                    }
-                    Text(
-                        stringResource(
-                            R.string.sntp_summary,
-                            services.currentLocalTime.replace('T', ' ').ifBlank { "-" },
-                            services.sntpStatus.ifBlank { "-" },
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall.ltrNum(),
-                    )
-                    Text(
-                        stringResource(
-                            R.string.sntp_servers,
-                            services.ntpServer1.ifBlank { "-" },
-                            services.ntpServer2.ifBlank { "-" },
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall.ltrNum(),
-                    )
-                    if (!services.sntpEnabled) {
-                        Button(
-                            onClick = onEnableSntp,
-                            enabled = !servicesBusy,
-                            colors = ButtonDefaults.buttonColors(containerColor = WifiBlue),
-                            shape = RoundedCornerShape(12.dp),
-                        ) { Text(stringResource(R.string.sntp_enable)) }
-                    }
-                    if (services.timeZoneIdx != 34) {
-                        Button(
-                            onClick = onSetSntpCairo,
-                            enabled = !servicesBusy,
-                            colors = ButtonDefaults.buttonColors(containerColor = WifiBlue),
-                            shape = RoundedCornerShape(12.dp),
-                        ) { Text(stringResource(R.string.sntp_cairo)) }
-                    }
-                    Text(
-                        stringResource(
-                            R.string.mcast_summary,
-                            stringResource(
-                                if (services.igmpSnooping) R.string.services_on else R.string.services_off,
-                            ),
-                            stringResource(
-                                if (services.mldSnooping) R.string.services_on else R.string.services_off,
-                            ),
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall.ltrNum(),
-                    )
-                    listOf(
-                        Triple("IGMPProxyEnable", R.string.mcast_igmp_proxy, services.igmpProxy),
-                        Triple("MLDProxyEnable", R.string.mcast_mld_proxy, services.mldProxy),
-                    ).forEach { (key, labelRes, on) ->
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(stringResource(labelRes), style = MaterialTheme.typography.bodyMedium)
-                            Switch(
-                                checked = on,
-                                // Safe direction only: multicast proxy can be
-                                // turned off from the app, never on (needs WAN).
-                                enabled = on && !servicesBusy,
-                                onCheckedChange = { if (!it) onDisableMulticastProxy(key) },
-                            )
-                        }
-                    }
-                    if (servicesBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (servicesMsg != null) {
-                        Text(
-                            if (servicesMsg == "OK") stringResource(R.string.services_ok)
-                            else stringResource(R.string.services_failed, servicesMsg),
-                            color = if (servicesMsg == "OK") DataGreen else MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-            }
-            if (ddnsConfirm) {
-                AlertDialog(
-                    onDismissRequest = { ddnsConfirm = false },
-                    title = { Text(stringResource(R.string.ddns_disable)) },
-                    text = { Text(stringResource(R.string.ddns_disable_confirm)) },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            ddnsConfirm = false
-                            onDisableDdns()
-                        }) { Text(stringResource(R.string.ddns_disable), color = WarningAmber) }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { ddnsConfirm = false }) { Text(stringResource(R.string.cancel)) }
-                    },
-                )
-            }
-        }
-        SettingsGroupHeader(R.string.grp_sharing_advanced)
-        if (share != null) {
-            var ftpConfirm by remember { mutableStateOf(false) }
-            var dlnaConfirm by remember { mutableStateOf(false) }
-            var pendingUsbUser by remember { mutableStateOf<UsbShareUser?>(null) }
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SettingsTitleWithHelp(R.string.share_title, R.string.help_share)
-                    Text(
-                        stringResource(
-                            if (share.ftpEnabled) R.string.share_ftp_on else R.string.share_ftp_off,
-                        ),
-                        color = if (share.ftpEnabled) WarningAmber
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        stringResource(R.string.share_note),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    if (share.ftpEnabled) {
-                        Button(
-                            onClick = { ftpConfirm = true },
-                            enabled = !shareBusy,
-                            colors = ButtonDefaults.buttonColors(containerColor = WifiBlue),
-                            shape = RoundedCornerShape(12.dp),
-                        ) { Text(stringResource(R.string.share_ftp_disable)) }
-                    }
-                    if (share.dmsReported) {
-                        Text(
-                            when {
-                                !share.dmsEnabled -> stringResource(R.string.share_dlna_off)
-                                share.dmsShareAll -> stringResource(R.string.share_dlna_on_all)
-                                else -> stringResource(
-                                    R.string.share_dlna_on_custom, share.dmsActiveDirCount,
-                                )
-                            },
-                            color = if (share.dmsEnabled) WarningAmber
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium.ltrNum(),
-                        )
-                        if (share.dmsEnabled) {
-                            Button(
-                                onClick = { dlnaConfirm = true },
-                                enabled = !shareBusy,
-                                colors = ButtonDefaults.buttonColors(containerColor = WifiBlue),
-                                shape = RoundedCornerShape(12.dp),
-                            ) { Text(stringResource(R.string.share_dlna_disable)) }
-                        }
-                    }
-                    Text(
-                        if (share.users.isEmpty()) stringResource(R.string.share_users_empty)
-                        else stringResource(
-                            R.string.share_users_summary, share.users.size, share.enabledUsers,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall.ltrNum(),
-                    )
-                    share.users.forEach { usbUser ->
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                stringResource(
-                                    R.string.share_user_row,
-                                    usbUser.username.ifBlank { "-" },
-                                    stringResource(
-                                        if (usbUser.allPath) R.string.share_user_all
-                                        else R.string.share_user_custom,
-                                    ),
-                                    stringResource(
-                                        if (usbUser.readWrite) R.string.share_user_readwrite
-                                        else R.string.share_user_readonly,
-                                    ),
-                                ),
-                                color = if (usbUser.enabled) WarningAmber
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodyMedium.ltrNum(),
-                            )
-                            if (usbUser.enabled) {
-                                TextButton(
-                                    onClick = { pendingUsbUser = usbUser },
-                                    enabled = !shareBusy,
-                                ) { Text(stringResource(R.string.share_user_disable)) }
-                            }
-                        }
-                    }
-                    if (shareBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (shareMsg != null) {
-                        Text(
-                            if (shareMsg == "OK") stringResource(R.string.share_ok)
-                            else stringResource(R.string.share_failed, shareMsg),
-                            color = if (shareMsg == "OK") DataGreen else MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-            }
-            if (ftpConfirm) {
-                AlertDialog(
-                    onDismissRequest = { ftpConfirm = false },
-                    title = { Text(stringResource(R.string.share_ftp_disable)) },
-                    text = { Text(stringResource(R.string.share_ftp_disable_confirm)) },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            ftpConfirm = false
-                            onDisableFtpShare()
-                        }) { Text(stringResource(R.string.share_ftp_disable), color = WarningAmber) }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { ftpConfirm = false }) { Text(stringResource(R.string.cancel)) }
-                    },
-                )
-            }
-            if (dlnaConfirm) {
-                AlertDialog(
-                    onDismissRequest = { dlnaConfirm = false },
-                    title = { Text(stringResource(R.string.share_dlna_disable)) },
-                    text = { Text(stringResource(R.string.share_dlna_disable_confirm)) },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            dlnaConfirm = false
-                            onDisableDlna()
-                        }) { Text(stringResource(R.string.share_dlna_disable), color = WarningAmber) }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { dlnaConfirm = false }) { Text(stringResource(R.string.cancel)) }
-                    },
-                )
-            }
-            pendingUsbUser?.let { usbUser ->
-                AlertDialog(
-                    onDismissRequest = { pendingUsbUser = null },
-                    title = { Text(stringResource(R.string.share_user_disable)) },
-                    text = {
-                        Text(
-                            stringResource(
-                                R.string.share_user_disable_confirm,
-                                usbUser.username.ifBlank { "-" },
-                            )
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            pendingUsbUser = null
-                            onDisableUsbAccount(usbUser.id)
-                        }) { Text(stringResource(R.string.share_user_disable), color = WarningAmber) }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { pendingUsbUser = null }) { Text(stringResource(R.string.cancel)) }
-                    },
-                )
-            }
-        }
-        if (vpn != null) {
-            var tunnelConfirm by remember { mutableStateOf(false) }
-            var l2tpConfirm by remember { mutableStateOf(false) }
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SettingsTitleWithHelp(R.string.vpn_title, R.string.help_vpn)
-                    Text(
-                        stringResource(
-                            if (vpn.tunnelEnabled) R.string.vpn_tunnel_on else R.string.vpn_tunnel_off,
-                            vpn.tunnelType.ifBlank { "-" },
-                            vpn.tunnelStatus.ifBlank { "-" },
-                        ),
-                        color = if (vpn.tunnelEnabled) WarningAmber
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium.ltrNum(),
-                    )
-                    if (vpn.tunnelEnabled) {
-                        Button(
-                            onClick = { tunnelConfirm = true },
-                            enabled = !vpnBusy,
-                            colors = ButtonDefaults.buttonColors(containerColor = WifiBlue),
-                            shape = RoundedCornerShape(12.dp),
-                        ) { Text(stringResource(R.string.vpn_tunnel_disable)) }
-                    }
-                    Text(
-                        stringResource(
-                            if (vpn.l2tpEnabled) R.string.vpn_l2tp_on else R.string.vpn_l2tp_off,
-                            vpn.l2tpStatus.ifBlank { "-" },
-                            vpn.l2tpMode.ifBlank { "-" },
-                        ),
-                        color = if (vpn.l2tpEnabled) WarningAmber
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium.ltrNum(),
-                    )
-                    Text(
-                        stringResource(R.string.vpn_note),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    if (vpn.l2tpConnected) {
-                        Button(
-                            onClick = onDisconnectL2tp,
-                            enabled = !vpnBusy,
-                            colors = ButtonDefaults.buttonColors(containerColor = WifiBlue),
-                            shape = RoundedCornerShape(12.dp),
-                        ) { Text(stringResource(R.string.vpn_l2tp_disconnect)) }
-                    }
-                    if (vpn.l2tpEnabled) {
-                        Button(
-                            onClick = { l2tpConfirm = true },
-                            enabled = !vpnBusy,
-                            colors = ButtonDefaults.buttonColors(containerColor = WifiBlue),
-                            shape = RoundedCornerShape(12.dp),
-                        ) { Text(stringResource(R.string.vpn_l2tp_disable)) }
-                    }
-                    if (vpnBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (vpnMsg != null) {
-                        Text(
-                            if (vpnMsg == "OK") stringResource(R.string.vpn_ok)
-                            else stringResource(R.string.vpn_failed, vpnMsg),
-                            color = if (vpnMsg == "OK") DataGreen else MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-            }
-            if (tunnelConfirm) {
-                AlertDialog(
-                    onDismissRequest = { tunnelConfirm = false },
-                    title = { Text(stringResource(R.string.vpn_tunnel_disable)) },
-                    text = { Text(stringResource(R.string.vpn_tunnel_disable_confirm)) },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            tunnelConfirm = false
-                            onDisableIpTunnel()
-                        }) { Text(stringResource(R.string.vpn_tunnel_disable), color = WarningAmber) }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { tunnelConfirm = false }) { Text(stringResource(R.string.cancel)) }
-                    },
-                )
-            }
-            if (l2tpConfirm) {
-                AlertDialog(
-                    onDismissRequest = { l2tpConfirm = false },
-                    title = { Text(stringResource(R.string.vpn_l2tp_disable)) },
-                    text = { Text(stringResource(R.string.vpn_l2tp_disable_confirm)) },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            l2tpConfirm = false
-                            onDisableL2tp()
-                        }) { Text(stringResource(R.string.vpn_l2tp_disable), color = WarningAmber) }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { l2tpConfirm = false }) { Text(stringResource(R.string.cancel)) }
-                    },
-                )
-            }
-        }
-        if (routing != null) {
-            var pendingRoute by remember { mutableStateOf<StaticRoute?>(null) }
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SettingsTitleWithHelp(R.string.routing_title, R.string.help_routing)
-                    Text(
-                        stringResource(
-                            R.string.routing_summary,
-                            routing.staticRoutes.size, routing.rip.size, routing.ripEnabledCount,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall.ltrNum(),
-                    )
-                    if (routing.staticRoutes.isEmpty()) {
-                        Text(
-                            stringResource(R.string.routing_none),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    routing.staticRoutes.forEach { route ->
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                stringResource(
-                                    R.string.routing_route_line,
-                                    route.destIp.ifBlank { "—" },
-                                    route.gatewayIp.ifBlank { route.interfaceName },
-                                    route.status.ifBlank { route.interfaceName },
-                                ),
-                                style = MaterialTheme.typography.bodyMedium.ltrNum(),
-                                modifier = Modifier.weight(1f),
-                            )
-                            Button(
-                                onClick = { pendingRoute = route },
-                                enabled = !routingBusy,
-                                colors = ButtonDefaults.buttonColors(containerColor = WifiBlue),
-                                shape = RoundedCornerShape(12.dp),
-                            ) { Text(stringResource(R.string.routing_delete)) }
-                        }
-                    }
-                    Text(stringResource(R.string.rip_title), style = MaterialTheme.typography.titleSmall)
-                    routing.rip.forEach { rip ->
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                rip.ifName + " · " + rip.protocol + " · " + rip.operation,
-                                style = MaterialTheme.typography.bodyMedium.ltrNum(),
-                                color = if (rip.enabled) WarningAmber
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Switch(
-                                checked = rip.enabled,
-                                // Safe direction only: RIP can be turned
-                                // off from the app, never on.
-                                enabled = rip.enabled && !routingBusy,
-                                onCheckedChange = { if (!it) onDisableRip(rip.id) },
-                            )
-                        }
-                    }
-                    if (routingBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (routingMsg != null) {
-                        Text(
-                            if (routingMsg == "OK") stringResource(R.string.routing_ok)
-                            else stringResource(R.string.routing_failed, routingMsg),
-                            color = if (routingMsg == "OK") DataGreen else MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-            }
-            pendingRoute?.let { route ->
-                AlertDialog(
-                    onDismissRequest = { pendingRoute = null },
-                    title = { Text(stringResource(R.string.routing_delete)) },
-                    text = { Text(stringResource(R.string.routing_delete_confirm, route.destIp)) },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            pendingRoute = null
-                            onDeleteStaticRoute(route.id)
-                        }) { Text(stringResource(R.string.routing_delete), color = WarningAmber) }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { pendingRoute = null }) { Text(stringResource(R.string.cancel)) }
                     },
                 )
             }
@@ -3217,17 +2623,6 @@ private fun DashboardView(
                                 style = MaterialTheme.typography.bodySmall.ltrNum(),
                             )
                         }
-                        d.wanDsl?.takeIf { it.alias.isNotBlank() }?.let { w ->
-                            Text(
-                                stringResource(
-                                    R.string.wan_info, w.alias, w.status,
-                                    if (w.vlanId >= 0) w.vlanId.toString() else "—",
-                                    if (w.mtu > 0) w.mtu.toString() else "—",
-                                ) + (w.profile.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall.ltrNum(),
-                            )
-                        }
                         if (d.crcDown != null || d.fecDown != null) {
                             Text(
                                 stringResource(
@@ -3273,7 +2668,7 @@ private fun DashboardView(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     KpiTile(
                         modifier = Modifier.weight(1f).clickable { onNavigateTab(1) },
-                        label = stringResource(R.string.devices_kpi),
+                        label = stringResource(R.string.kpi_online),
                         value = "$onlineCount/${d.wifi?.maxClients ?: 32}",
                         accent = DataGreen,
                     )
@@ -3285,7 +2680,7 @@ private fun DashboardView(
                     )
                     KpiTile(
                         modifier = Modifier.weight(1f).clickable { onNavigateTab(3) },
-                        label = stringResource(R.string.monthly_quota),
+                        label = stringResource(R.string.kpi_quota),
                         value = quotaStats?.let { "%.0f GB".format(Locale.US, it.remainingGb) } ?: "—",
                         accent = MaterialTheme.colorScheme.onSurface,
                     )
@@ -3306,6 +2701,13 @@ private fun DashboardView(
                 }
             }
 
+            item(key = "wifi_profiles", contentType = "wifi_profiles") {
+                WifiProfilesCard(
+                    currentWifi = d.wifi,
+                    onApplyWifi = { w, pw -> vm.applyWifi(w, pw) },
+                )
+            }
+
             item(key = "power_strip", contentType = "power_strip") {
                 PowerControlStrip(
                     d = d,
@@ -3314,17 +2716,6 @@ private fun DashboardView(
                     onSetFirewallHigh = { vm.applyFirewallLevel("High") },
                     onDisableDmz = { vm.disableDmz() },
                 )
-            }
-
-            item(key = "wifi_profiles", contentType = "wifi_profiles") {
-                WifiProfilesCard(
-                    currentWifi = d.wifi,
-                    onApplyWifi = { w, pw -> vm.applyWifi(w, pw) },
-                )
-            }
-
-            item(key = "live", contentType = "live") {
-                LiveThroughputCard(speedFlow, vm)
             }
 
             if (previewDevices.isNotEmpty()) {
@@ -4037,12 +3428,22 @@ private fun GuestReminderCard(
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 listOf(1, 2, 4).forEach { hrs ->
                     FilterChip(
                         selected = false,
                         onClick = { onSetHours(hrs) },
-                        label = { Text(stringResource(R.string.guest_timer_set, hrs)) },
+                        label = {
+                            Text(
+                                stringResource(R.string.guest_timer_set, hrs),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
                     )
                 }
             }
